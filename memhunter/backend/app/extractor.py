@@ -1,53 +1,53 @@
-import random
+import subprocess
 import json
+import os
 
-def mock_volatility_extraction(file_path: str):
+def run_volatility_plugin(file_path: str, plugin: str) -> list:
     """
-    Simulates Volatility 3 extraction. 
-    Returns a JSON structure with processes and network connections.
+    Executes a Volatility 3 plugin using the JSON renderer and parses the output.
     """
-    print(f"[*] Simulating Volatility 3 analysis on {file_path}...")
+    try:
+        # Use local vol.py script from sibling directory
+        vol_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../volatility3/vol.py'))
+        command = ["python3", vol_path, "-f", file_path, "-r", "json", plugin]
+        result = subprocess.run(command, capture_output=True, text=True, check=True)
+        return json.loads(result.stdout)
+    except (subprocess.CalledProcessError, json.JSONDecodeError, FileNotFoundError) as e:
+        print(f"[-] Error executing Volatility plugin '{plugin}': {e}")
+        return []
+
+def volatility_extraction(file_path: str) -> dict:
+    """
+    Performs actual Volatility 3 analysis on the provided memory dump.
+    Returns a structured dictionary containing processes and network connections.
+    """
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"Memory dump file not found: {file_path}")
+
+    print(f"[*] Starting Volatility 3 analysis on {file_path}...")
     
-    # Generate mock processes
-    processes = []
-    # Core system processes
-    system_procs = [
-        {"pid": 4, "name": "System", "parent_pid": 0},
-        {"pid": 300, "name": "smss.exe", "parent_pid": 4},
-        {"pid": 400, "name": "csrss.exe", "parent_pid": 300},
-        {"pid": 500, "name": "wininit.exe", "parent_pid": 300},
-        {"pid": 600, "name": "services.exe", "parent_pid": 500},
-        {"pid": 700, "name": "lsass.exe", "parent_pid": 500},
-        {"pid": 800, "name": "svchost.exe", "parent_pid": 600},
-        {"pid": 1200, "name": "explorer.exe", "parent_pid": 1100} # User init
+    # Extract Process List
+    ps_data = run_volatility_plugin(file_path, "windows.pslist.PsList")
+    processes = [
+        {
+            "pid": item.get("PID"),
+            "name": item.get("ImageFileName"),
+            "parent_pid": item.get("PPID")
+        }
+        for item in ps_data
     ]
-    processes.extend(system_procs)
-    
-    # Random normal processes
-    for i in range(5):
-        pid = 2000 + i*100
-        processes.append({
-            "pid": pid,
-            "name": "chrome.exe",
-            "parent_pid": 1200
-        })
 
-    # Malicious process (Fileless malware simulation)
-    mal_pid = 6666
-    processes.append({
-        "pid": mal_pid,
-        "name": "powershell.exe", 
-        "parent_pid": 1200 # Spawned by explorer (suspicious but possible)
-    })
-    
-    # Generate mock network connections
-    connections = []
-    # Legitimate connections
-    connections.append({"pid": 2000, "src_ip": "192.168.1.10", "dst_ip": "172.217.16.142", "port": 443}) # Google
-    connections.append({"pid": 800, "src_ip": "192.168.1.10", "dst_ip": "13.107.4.50", "port": 443}) # MS Update
-
-    # Malicious connection (C2)
-    connections.append({"pid": mal_pid, "src_ip": "192.168.1.10", "dst_ip": "45.33.2.1", "port": 4444})
+    # Extract Network Connections
+    net_data = run_volatility_plugin(file_path, "windows.netscan.NetScan")
+    connections = [
+        {
+            "pid": item.get("PID"),
+            "src_ip": item.get("LocalAddr"),
+            "dst_ip": item.get("RemoteAddr"),
+            "port": item.get("RemotePort")
+        }
+        for item in net_data
+    ]
 
     return {
         "processes": processes,
