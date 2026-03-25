@@ -5,6 +5,8 @@ import json
 from .celery_app import celery_app
 from .ai_engine import analyze_process_tree
 from .db import neo4j_conn
+from .workspace import workspace_path
+from .session import save_session
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -79,9 +81,11 @@ def process_memory_dump(self, dump_file_path: str, settings: dict = None):
         
         # Export Physical Case mapping
         try:
-            case_path = os.path.join("/app/cases", f"{dump_id}.json")
+            case_dir = workspace_path("cases")
+            case_path = case_dir / f"{dump_id}.json"
             with open(case_path, 'w') as f:
                 json.dump({"dump_id": dump_id, "verdict": ai_verdict, "telemetry": results}, f)
+            logger.info(f"Case saved: {case_path}")
         except Exception as e:
             logger.error(f"Failed to serialize physical case JSON: {e}")
             
@@ -129,4 +133,11 @@ def process_memory_dump(self, dump_file_path: str, settings: dict = None):
             conn.get("Proto") or conn.get("Protocol") or "UNKNOWN"
         )
     
+    # Auto-save session state so browser can reconnect after refresh
+    final_status = "COMPLETED" if ai_verdict.get("risk_score", 0) >= 0 else "ERROR"
+    try:
+        save_session(str(self.request.id), dump_id, final_status, ai_verdict)
+    except Exception as e:
+        logger.error(f"Failed to save session: {e}")
+
     return {"status": "completed", "ai_verdict": ai_verdict}

@@ -99,6 +99,17 @@ class Neo4jConnection:
             logger.error(f"Neo4j Fetch Error: {e}")
         return {}
 
+    def wipe_all(self):
+        """Wipe all nodes and relationships from the graph database."""
+        if not self.driver:
+            return
+        try:
+            with self.driver.session() as session:
+                session.run("MATCH (n) DETACH DELETE n")
+            logger.info("Neo4j graph wiped successfully.")
+        except Exception as e:
+            logger.error(f"Wipe error: {e}")
+
     def get_timeline(self, dump_id: str):
         if not self.driver: return []
         # Sort processes by PID to roughly simulate chronological initialization order

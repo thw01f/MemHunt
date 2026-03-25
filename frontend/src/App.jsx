@@ -26,10 +26,92 @@ export default function MemHuntDashboard() {
 
   const addLog = (msg) => setLogs(prev => [...prev, `> ${msg}`]);
 
-  // Boot sequence effect
+  // ── Boot: Load workspace config + restore last session ──────────────
   useEffect(() => {
-    setTimeout(() => setBooting(false), 2500);
+    const boot = async () => {
+      // Restore lightweight UI state from localStorage
+      const savedTab = localStorage.getItem('mh_tab');
+      if (savedTab) setActiveTab(savedTab);
+
+      try {
+        // 1. Load saved workspace directory
+        const wsRes = await axios.get(`${API_URL}/api/v1/workspace`);
+        const savedPath = wsRes.data.path;
+        setWorkspaceDir(savedPath);
+        setWorkspaceDraft(savedPath);
+        addLog(`Workspace loaded: ${savedPath}`);
+      } catch (e) { console.warn('Workspace fetch failed', e); }
+
+      try {
+        // 2. Restore last session — reconnect if task was in-flight
+        const sesRes = await axios.get(`${API_URL}/api/v1/session`);
+        const ses = sesRes.data;
+        if (ses && ses.dump_id && ses.status !== 'NONE') {
+          dumpIdRef.current = ses.dump_id;
+          if (ses.status === 'COMPLETED') {
+            addLog(`Session restored: ${ses.dump_id} (completed ${ses.timestamp?.slice(0,10)})`);
+            setVerdict(ses.verdict);
+            // Restore graph from Neo4j
+            try {
+              const gRes = await axios.get(`${API_URL}/api/v1/graph/${ses.dump_id}`);
+              if (gRes.data.nodes?.length > 0) {
+                setGraphData(gRes.data);
+                const tRes = await axios.get(`${API_URL}/api/v1/timeline/${ses.dump_id}`);
+                setTimeline(tRes.data);
+                const vRes = await axios.get(`${API_URL}/api/v1/vad/${ses.dump_id}`);
+                setVadBlocks(vRes.data);
+                addLog(`Graph restored: ${gRes.data.nodes.length} nodes, ${gRes.data.links.length} edges.`);
+              }
+            } catch(e) { addLog('Graph restore failed — Neo4j may be empty.'); }
+          } else if (ses.task_id && ses.status === 'PENDING') {
+            addLog(`Reconnecting to in-flight task: ${ses.task_id}...`);
+            setTaskId(ses.task_id);
+            setStatus('Analysis running in background...');
+          }
+        }
+      } catch (e) { console.warn('Session fetch failed', e); }
+
+      setTimeout(() => setBooting(false), 2500);
+    };
+    boot();
   }, []);
+
+  // Persist active tab to localStorage
+  useEffect(() => { localStorage.setItem('mh_tab', activeTab); }, [activeTab]);
+
+  // ── Workspace change handlers ────────────────────────────────────────
+  const handleWorkspaceSave = () => {
+    if (workspaceDraft === workspaceDir) { setIsMenuOpen(false); return; }
+    setOldWorkspaceDir(workspaceDir);
+    setShowMigrateModal(true);
+  };
+
+  const applyWorkspaceChange = async (migrate) => {
+    setShowMigrateModal(false);
+    try {
+      const res = await axios.post(
+        `${API_URL}/api/v1/workspace`,
+        null,
+        { params: { path: workspaceDraft, migrate } }
+      );
+      setWorkspaceDir(res.data.path);
+      addLog(`Workspace ${migrate ? 'migrated' : 'updated'}: ${res.data.path}`);
+    } catch(e) {
+      addLog(`ERROR: Workspace update failed — ${e.message}`);
+    }
+    setIsMenuOpen(false);
+  };
+
+  const handleWipeGraph = async () => {
+    if (!window.confirm('Wipe all graph data from Neo4j? This cannot be undone.')) return;
+    try {
+      await axios.delete(`${API_URL}/api/v1/graph`);
+      setGraphData({ nodes: [], links: [] });
+      setTimeline([]); setVadBlocks([]); setVerdict(null);
+      setSelectedNode(null); setNodeMeta(null);
+      addLog('Graph database wiped. Session cleared.');
+    } catch(e) { addLog(`ERROR: Wipe failed — ${e.message}`); }
+  };
 
   const [timeline, setTimeline] = useState([]);
   const [vadBlocks, setVadBlocks] = useState([]);
@@ -37,7 +119,10 @@ export default function MemHuntDashboard() {
   const [showCasesModal, setShowCasesModal] = useState(false);
   const [cases, setCases] = useState([]);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [workspaceDir, setWorkspaceDir] = useState("./cases");
+  const [workspaceDir, setWorkspaceDir] = useState("/app");
+  const [workspaceDraft, setWorkspaceDraft] = useState("/app"); // Editable copy while drawer open
+  const [showMigrateModal, setShowMigrateModal] = useState(false);
+  const [oldWorkspaceDir, setOldWorkspaceDir] = useState(null);
 
   // Removed mock default graph initialization.
   // Graph remains empty until actual Volatility extraction executes and Neo4j ingests it.
@@ -236,35 +321,70 @@ export default function MemHuntDashboard() {
       {/* Hamburger Sliding Drawer */}
       {isMenuOpen && (
           <div className="absolute top-14 left-0 w-80 bottom-0 bg-[#0D1117] border-r border-[#30363d] shadow-2xl z-50 flex flex-col transition-transform overflow-y-auto">
-             <div className="p-4 border-b border-[#30363d]">
-                 <h2 className="text-sm font-bold text-white flex items-center gap-2"><Settings size={16} className="text-blue-500"/> Global Variables</h2>
+             <div className="p-4 border-b border-[#30363d] flex items-center justify-between">
+                 <h2 className="text-sm font-bold text-white flex items-center gap-2"><Settings size={16} className="text-blue-500"/> Settings</h2>
+                 <button onClick={() => setIsMenuOpen(false)} className="text-gray-400 hover:text-white"><X size={16}/></button>
              </div>
              <div className="p-4 space-y-6">
                  <div>
-                     <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1 block">Workspace Directory Path</label>
-                     <p className="text-[10px] text-gray-500 mb-2 leading-relaxed">Configure the host mount point where physical JSON case backups are natively serialized.</p>
+                     <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1 block">Workspace Directory</label>
+                     <p className="text-[10px] text-gray-500 mb-2 leading-relaxed">All dumps, cases, symbols and models will be stored here. Changes ask to migrate existing files.</p>
                      <div className="flex items-center gap-2">
-                         <input type="text" value={workspaceDir} onChange={(e) => setWorkspaceDir(e.target.value)} className="w-full bg-[#000000] border border-[#30363d] focus:border-blue-500 text-green-400 text-[10px] uppercase font-bold tracking-wider p-2 rounded outline-none" />
-                         <button className="bg-[#30363d] hover:bg-gray-600 text-white p-2 border border-gray-600 rounded transition-colors"><Folder size={14} /></button>
+                         <input
+                           type="text"
+                           value={workspaceDraft}
+                           onChange={(e) => setWorkspaceDraft(e.target.value)}
+                           className="w-full bg-[#000000] border border-[#30363d] focus:border-blue-500 text-green-400 text-[10px] font-bold tracking-wider p-2 rounded outline-none"
+                         />
+                         <button title="Browse" className="bg-[#30363d] hover:bg-gray-600 text-white p-2 border border-gray-600 rounded transition-colors"><Folder size={14} /></button>
                      </div>
+                     <div className="text-[9px] text-gray-600 mt-1">Current: <span className="text-gray-400">{workspaceDir}</span></div>
+                     <button
+                       onClick={handleWorkspaceSave}
+                       className="mt-2 w-full bg-blue-600 hover:bg-blue-700 text-white p-1.5 rounded text-[10px] uppercase tracking-widest font-bold transition-colors"
+                     >Save Workspace</button>
                  </div>
                  
                  <div className="border-t border-[#30363d] pt-4">
                      <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">AI Inference Framework</label>
-                     <p className="text-[10px] text-gray-500 mb-3 leading-relaxed">Toggle backend sub-engines running inside Celery Worker execution nodes.</p>
-                     <div className="space-y-3 mt-2 bg-[#000000] p-3 rounded border border-[#30363d]">
+                     <p className="text-[10px] text-gray-500 mb-3 leading-relaxed">Toggle backend AI sub-engines running inside Celery Workers.</p>
+                     <div className="space-y-3 bg-[#000000] p-3 rounded border border-[#30363d]">
                          <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> LightGBM Tabular Core</label>
-                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> MalConv Convolution Byte Analysis</label>
-                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> GraphSAGE Relational Emulation</label>
+                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> MalConv Convolution Byte</label>
+                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> GraphSAGE Relational GNN</label>
                      </div>
                  </div>
                  
                  <div className="border-t border-[#30363d] pt-4">
                      <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">System Controls</label>
-                     <button className="w-full bg-red-900/30 text-red-500 hover:bg-red-900 border border-red-900/50 p-2 rounded text-[10px] uppercase tracking-widest font-bold transition-colors">Wipe Graph Database</button>
+                     <button onClick={handleWipeGraph} className="w-full bg-red-900/30 text-red-500 hover:bg-red-900 border border-red-900/50 p-2 rounded text-[10px] uppercase tracking-widest font-bold transition-colors">Wipe Graph Database</button>
                  </div>
              </div>
           </div>
+      )}
+
+      {/* Directory Migration Confirm Modal */}
+      {showMigrateModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-8">
+          <div className="bg-[#161B22] border border-[#30363d] rounded-xl p-8 w-full max-w-md shadow-2xl">
+            <h2 className="text-base font-bold text-white mb-2 flex items-center gap-2"><Folder size={18} className="text-blue-500"/> Change Workspace</h2>
+            <p className="text-xs text-gray-400 mb-6 leading-relaxed">
+              Move all existing files from<br/>
+              <span className="text-orange-400 font-mono">{oldWorkspaceDir}</span><br/>
+              to<br/>
+              <span className="text-green-400 font-mono">{workspaceDraft}</span>?
+            </p>
+            <div className="flex gap-3">
+              <button onClick={() => applyWorkspaceChange(true)} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white p-2 rounded text-xs font-bold uppercase tracking-widest transition-colors">
+                Yes — Move Files
+              </button>
+              <button onClick={() => applyWorkspaceChange(false)} className="flex-1 bg-[#30363d] hover:bg-gray-600 text-gray-300 p-2 rounded text-xs font-bold uppercase tracking-widest transition-colors">
+                No — Change Path Only
+              </button>
+              <button onClick={() => setShowMigrateModal(false)} className="text-gray-500 hover:text-white px-2 rounded transition-colors"><X size={16}/></button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Main app block */}
