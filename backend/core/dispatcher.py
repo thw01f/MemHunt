@@ -3,6 +3,7 @@ import subprocess
 import logging
 from .celery_app import celery_app
 from .ai_engine import analyze_process_tree
+from .db import neo4j_conn
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -41,5 +42,27 @@ def process_memory_dump(self, dump_file_path: str):
     
     # 4. Ingest into Neo4j
     logger.info("Mapping execution nodes into Graph Database (Neo4j)...")
+    
+    # We will use the basename of the file as the unique MemoryDump identifier
+    dump_id = os.path.basename(dump_file_path)
+    
+    # Mock data to demonstrate the Cypher mapping until we parse real Volatility JSON
+    mock_processes = [
+        {"pid": 4, "ppid": 0, "name": "System"},
+        {"pid": 1432, "ppid": 4, "name": "svchost.exe"},
+        {"pid": 2048, "ppid": 1432, "name": "malware.exe"}
+    ]
+    mock_connections = [
+        {"pid": 2048, "local_ip": "192.168.1.10", "local_port": 49152, "remote_ip": "185.15.5.5", "remote_port": 4444, "protocol": "TCP"}
+    ]
+    
+    for proc in mock_processes:
+        neo4j_conn.insert_process(dump_id, proc['pid'], proc['ppid'], proc['name'])
+        
+    for conn in mock_connections:
+        neo4j_conn.insert_network_connection(
+            dump_id, conn['pid'], conn['local_ip'], conn['local_port'], 
+            conn['remote_ip'], conn['remote_port'], conn['protocol']
+        )
     
     return {"status": "completed", "ai_verdict": ai_verdict}
