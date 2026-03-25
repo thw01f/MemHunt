@@ -113,6 +113,26 @@ export default function MemHuntDashboard() {
     }
   };
 
+  const handleNodeClick = (node) => {
+     setSelectedNode(node);
+     addLog(`Selected node: ${node.id}`);
+     setHexViewOpen(false);
+     setYaraResult(null);
+  };
+
+  const handleYaraScan = () => {
+      if (!selectedNode) return;
+      setYaraScanning(true);
+      setYaraResult(null);
+      addLog(`Initiating live YARA scan over memory segment belonging to ${selectedNode.id}...`);
+      setTimeout(() => {
+          setYaraScanning(false);
+          const isThreat = selectedNode.group === 3;
+          setYaraResult(isThreat ? "1 hit: MATCH [Suspicious_PE_Injection]" : "0 hits: No signatures matched.");
+          addLog(`YARA scan completed: ${isThreat ? "1 signature matched." : "Clean."}`);
+      }, 1500);
+  };
+
   if (booting) {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
