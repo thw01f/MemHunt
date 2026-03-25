@@ -13,6 +13,7 @@ export default function MemHuntDashboard() {
   const [yaraScanning, setYaraScanning] = useState(false);
   const [yaraResult, setYaraResult] = useState(null);
   const [hexViewOpen, setHexViewOpen] = useState(false);
+  const [booting, setBooting] = useState(true);
   
   const [file, setFile] = useState(null);
   const dumpIdRef = useRef(null);
@@ -23,6 +24,11 @@ export default function MemHuntDashboard() {
   const [logs, setLogs] = useState(["> System Initialized.", "> Awaiting memory dump upload via FastAPI..."]);
 
   const addLog = (msg) => setLogs(prev => [...prev, `> ${msg}`]);
+
+  // Boot sequence effect
+  useEffect(() => {
+    setTimeout(() => setBooting(false), 2500);
+  }, []);
 
   // Default mock startup graph
   useEffect(() => {
@@ -107,13 +113,33 @@ export default function MemHuntDashboard() {
     }
   };
 
+  if (booting) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
+        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, #00ff41 2px, #00ff41 4px)' }}></div>
+        <div className="animate-pulse mb-6 relative z-10">
+          <Cpu size={72} className="text-[#00ff41] mx-auto drop-shadow-[0_0_15px_rgba(0,255,65,0.8)]" />
+        </div>
+        <h1 className="text-4xl font-black tracking-[0.5em] mb-3 drop-shadow-[0_0_10px_rgba(0,255,65,0.6)] relative z-10">MEMHUNT</h1>
+        <p className="text-xs tracking-[0.5em] text-[#008f11] font-bold text-center mt-2 relative z-10">
+          CREATED BY w01f <br/><br/>
+          <span className="text-[#00ff41] bg-[#008f11]/20 px-4 py-1 rounded border border-[#008f11] animate-pulse">SYSTEM ROOT ENABLED</span>
+        </p>
+        <div className="mt-16 text-[10px] text-[#008f11] font-bold tracking-widest relative z-10">LOADING FORENSIC MATRIX...</div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden">
+    <div className="flex h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
+      <div className="absolute bottom-2 right-4 text-[10px] font-bold text-green-900 border border-green-900/30 bg-[#000000]/50 px-2 py-1 rounded z-50 pointer-events-none tracking-widest backdrop-blur-sm">
+        // CREATED_BY.w01f
+      </div>
       
       {/* LEFT SIDEBAR: Volatility Extractor Matrix */}
       <div className="w-80 border-r border-[#30363d] bg-[#161B22] flex flex-col shrink-0">
         <div className="p-4 border-b border-[#30363d]">
-          <h1 className="text-xl font-bold text-cyan-400 flex items-center gap-2">
+          <h1 className="text-xl font-bold text-green-500 flex items-center gap-2">
             <Cpu size={24} /> MemHunt
           </h1>
           <p className="text-xs text-gray-400 mt-1">AI Forensics & Malware Analysis</p>
@@ -124,7 +150,7 @@ export default function MemHuntDashboard() {
           <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Target Ingestion</h2>
           <div className="mb-6 bg-[#0D1117] p-3 rounded border border-[#30363d] border-dashed text-center hover:bg-[#161B22] transition-colors">
             <label className="flex flex-col items-center cursor-pointer">
-              <Upload size={20} className="mb-2 text-cyan-400" />
+              <Upload size={20} className="mb-2 text-green-500" />
               <span className="text-[11px] font-semibold text-gray-400">{file ? file.name : "Select Memory Dump (.raw)"}</span>
               <input type="file" className="hidden" accept=".raw,.vmem,.img" onChange={(e) => setFile(e.target.files[0])} />
             </label>
@@ -135,8 +161,8 @@ export default function MemHuntDashboard() {
           {/* Group 1 */}
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
-              <span className="text-sm font-semibold flex items-center gap-2"><Activity size={16} className="text-cyan-400"/> Process Triage</span>
-              <input type="checkbox" className="accent-cyan-400" defaultChecked />
+              <span className="text-sm font-semibold flex items-center gap-2"><Activity size={16} className="text-green-500"/> Process Triage</span>
+              <input type="checkbox" className="accent-green-500" defaultChecked />
             </div>
             <p className="text-[10px] text-gray-500">pslist, pstree, psscan</p>
           </div>
@@ -144,8 +170,8 @@ export default function MemHuntDashboard() {
           {/* Group 2 */}
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
-              <span className="text-sm font-semibold flex items-center gap-2"><Network size={16} className="text-cyan-400"/> Network Hunt</span>
-              <input type="checkbox" className="accent-cyan-400" defaultChecked />
+              <span className="text-sm font-semibold flex items-center gap-2"><Network size={16} className="text-green-500"/> Network Hunt</span>
+              <input type="checkbox" className="accent-green-500" defaultChecked />
             </div>
             <p className="text-[10px] text-gray-500">netscan, sockscan</p>
           </div>
@@ -162,7 +188,7 @@ export default function MemHuntDashboard() {
           <button 
             onClick={handleUpload}
             disabled={!file || taskId !== null}
-            className="w-full mt-4 bg-cyan-900/30 hover:bg-cyan-900/50 text-cyan-400 border border-cyan-800 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+            className="w-full mt-4 bg-green-900/30 hover:bg-green-900/50 text-green-500 border border-green-800 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
           >
             {taskId ? <Activity size={16} className="animate-spin flex-shrink-0" /> : <Play size={16} className="flex-shrink-0" />} 
             {taskId ? "ANALYZING..." : "Execute Omni-Extraction"}
@@ -205,7 +231,7 @@ export default function MemHuntDashboard() {
           ) : (
              <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10">
                  <h2 className="text-xl font-black text-white uppercase tracking-widest mb-8 border-b border-[#30363d] pb-4 flex items-center gap-2">
-                     <Clock size={20} className="text-cyan-400"/> Forensic Super-Timeline
+                     <Clock size={20} className="text-green-500"/> Forensic Super-Timeline
                  </h2>
                  <div className="space-y-6 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-[#30363d] before:to-transparent">
                      
@@ -326,7 +352,7 @@ export default function MemHuntDashboard() {
               <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
                  <div className="flex items-center justify-between border-b border-[#30363d] pb-1 mb-2">
                      <h3 className="text-[10px] text-gray-500 uppercase tracking-wider">Memory Hex View (Carved)</h3>
-                     <button className="text-[9px] uppercase tracking-wider text-cyan-400 hover:text-cyan-300 font-bold" onClick={() => setHexViewOpen(!hexViewOpen)}>
+                     <button className="text-[9px] uppercase tracking-wider text-green-500 hover:text-green-400 font-bold" onClick={() => setHexViewOpen(!hexViewOpen)}>
                          [{hexViewOpen ? "Collapse" : "Expand"}]
                      </button>
                  </div>
