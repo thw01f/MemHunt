@@ -6,6 +6,7 @@ from pathlib import Path
 from celery.result import AsyncResult
 from core.celery_app import celery_app
 from core.dispatcher import process_memory_dump
+from core.db import neo4j_conn
 
 app = FastAPI(title="MemHunt Core API", version="1.0.0")
 
@@ -60,3 +61,8 @@ async def get_task_status(task_id: str):
         "status": task_result.status,
         "result": task_result.result if task_result.ready() else None
     }
+
+@app.get("/api/v1/graph/{dump_id}")
+async def get_graph(dump_id: str):
+    data = neo4j_conn.get_graph_data(dump_id)
+    return data

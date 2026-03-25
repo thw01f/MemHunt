@@ -71,5 +71,85 @@ class Neo4jConnection:
         except Exception as e:
             logger.error(f"Error inserting network connection for PID {pid}: {e}")
 
+    def get_graph_data(self, dump_id: str):
+        """
+        Query the Neo4j graph for a specific dump_id and return it in a format
+        compatible with react-force-graph-2d { nodes: [], links: [] }
+        """
+        if not self.driver:
+            return {"nodes": [], "links": []}
+
+        query = """
+        MATCH (p:Process {dump_id: $dump_id})
+        OPTIONAL MATCH (parent:Process)-[sp:SPAWNED]->(p)
+        OPTIONAL MATCH (p)-[conn:CONNECTED_TO]->(ip:RemoteIP)
+        RETURN p, parent, ip, conn
+        """
+        nodes = {}
+        links = []
+
+        try:
+            with self.driver.session() as session:
+                result = session.run(query, dump_id=dump_id)
+                for record in result:
+                    p = record["p"]
+                    parent = record["parent"]
+                    ip = record["ip"]
+                    conn = record["conn"]
+                    
+                    if p["pid"] not in nodes:
+                        is_malware = "mal" in p.get("name", "").lower()
+                        nodes[p["pid"]] = {
+                            "id": f"{p['name']} ({p['pid']})", 
+                            "name": p["name"],
+                            "pid": p["pid"],
+                            "group": 3 if is_malware else 1,
+                            "type": "Process"
+                        }
+                    
+                    if parent:
+                        if parent["pid"] not in nodes:
+                            nodes[parent["pid"]] = {
+                                "id": f"{parent['name']} ({parent['pid']})",
+                                "name": parent["name"],
+                                "pid": parent["pid"],
+                                "group": 1,
+                                "type": "Process"
+                            }
+                        links.append({
+                            "source": f"{parent['name']} ({parent['pid']})",
+                            "target": f"{p['name']} ({p['pid']})",
+                            "label": "spawned"
+                        })
+                    
+                    if ip:
+                        ip_id = f"{ip['address']}:{conn['remote_port']}"
+                        if ip_id not in nodes:
+                            nodes[ip_id] = {
+                                "id": ip_id,
+                                "name": ip["address"],
+                                "group": 4,
+                                "type": "Network Socket"
+                            }
+                        links.append({
+                            "source": f"{p['name']} ({p['pid']})",
+                            "target": ip_id,
+                            "label": "connected"
+                        })
+            
+            # Deduplicate links
+            unique_links = []
+            seen = set()
+            for l in links:
+                sig = f"{l['source']}-{l['target']}"
+                if sig not in seen:
+                    seen.add(sig)
+                    unique_links.append(l)
+
+            return {"nodes": list(nodes.values()), "links": unique_links}
+        except Exception as e:
+            logger.error(f"Error fetching graph data: {e}")
+            return {"nodes": [], "links": []}
+
 # Singleton instance
 neo4j_conn = Neo4jConnection()

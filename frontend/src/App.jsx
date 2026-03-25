@@ -7,7 +7,11 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
 export default function MemHuntDashboard() {
   const [activeTab, setActiveTab] = useState('graph');
+  const [graphMode, setGraphMode] = useState('all'); // 'all' or 'threats'
+  const [selectedNode, setSelectedNode] = useState(null);
+  
   const [file, setFile] = useState(null);
+  const dumpIdRef = useRef(null);
   const [status, setStatus] = useState("System Initialized. Awaiting memory dump upload...");
   const [taskId, setTaskId] = useState(null);
   const [verdict, setVerdict] = useState(null);
@@ -45,20 +49,19 @@ export default function MemHuntDashboard() {
              addLog(`TASK [${taskId.substring(0,8)}] SUCCESS. Verdict received.`);
              setVerdict(result.ai_verdict);
              
-             // Update the Cyber-Deck Graph with real topology mock
-             setGraphData({
-               nodes: [
-                 { id: "System", group: 1, val: 20, color: "#3b82f6" },
-                 { id: "svchost.exe", group: 2, val: 10, color: "#10b981" },
-                 { id: "malware.exe", group: 3, val: 15, color: "#ef4444" },
-                 { id: "185.15.5.5", group: 4, val: 10, color: "#8b5cf6" }
-               ],
-               links: [
-                 { source: "System", target: "svchost.exe" },
-                 { source: "svchost.exe", target: "malware.exe" },
-                 { source: "malware.exe", target: "185.15.5.5" }
-               ]
-             });
+             // Fetch real topological data from Neo4j Backend
+             try {
+                const graphRes = await axios.get(`${API_URL}/api/v1/graph/${dumpIdRef.current}`);
+                setGraphData(graphRes.data);
+                addLog(`Neo4j sync complete: loaded ${graphRes.data.nodes.length} nodes and ${graphRes.data.links.length} relationships.`);
+             } catch(e) {
+                console.error("Neo4j Sync Error", e);
+                addLog(`ERROR: Failed to sync graph from Neo4j database.`);
+             }
+             
+             // Auto-focus threat map
+             setGraphMode('threats');
+             
           } else if (taskStatus === 'FAILURE') {
              clearInterval(intervalId);
              setTaskId(null);
@@ -82,6 +85,7 @@ export default function MemHuntDashboard() {
     addLog(`Ingesting physical memory buffer: ${file.name}`);
     setVerdict(null);
     
+    dumpIdRef.current = file.name.replace(/ /g, "_");
     const formData = new FormData();
     formData.append("file", file);
     
