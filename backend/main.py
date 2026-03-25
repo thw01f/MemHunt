@@ -3,6 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 import shutil
 from pathlib import Path
 
+from celery.result import AsyncResult
+from core.celery_app import celery_app
 from core.dispatcher import process_memory_dump
 
 app = FastAPI(title="MemHunt Core API", version="1.0.0")
@@ -42,3 +44,12 @@ async def ingest_dump(file: UploadFile = File(...)):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/task/{task_id}")
+async def get_task_status(task_id: str):
+    task_result = AsyncResult(task_id, app=celery_app)
+    return {
+        "task_id": task_id,
+        "status": task_result.status,
+        "result": task_result.result if task_result.ready() else None
+    }
