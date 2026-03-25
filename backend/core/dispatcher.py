@@ -30,15 +30,15 @@ def process_memory_dump(self, dump_file_path: str, settings: dict = None):
     if settings.get("network"):
         plugins_to_run.extend([f"{detected_os}.netscan"])
     if settings.get("stealth"):
-        plugins_to_run.extend([f"{detected_os}.malfind", f"{detected_os}.hollowfind"])
+        plugins_to_run.extend([f"{detected_os}.malfind", f"{detected_os}.malware.hollowprocesses"])
     
     results = {}
     
     for plugin in plugins_to_run:
         logger.info(f"Running Volatility 3 plugin: {plugin}")
         try:
-            # Use --json output for programatic parsing by the AI engine
-            cmd = ["vol", "-f", dump_file_path, plugin, "--json"]
+            # Volatility 3 uses -r json for JSON rendering, NOT --json
+            cmd = ["vol", "-f", dump_file_path, "-r", "json", plugin]
             
             # Execute actual Volatility 3 plugins against the physical memory dump
             output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
@@ -76,6 +76,10 @@ def process_memory_dump(self, dump_file_path: str, settings: dict = None):
     
     # Insert properly parsed Volatility Process dictionaries
     for proc in results.get("windows.pslist", []):
+        pid = proc.get("PID")
+        if pid is None:
+            continue
+            
         is_mal = "mal" in str(proc.get("ImageFileName", "")).lower()
         
         # We enrich with real or AI-inferred metadata during ingestion
@@ -89,22 +93,26 @@ def process_memory_dump(self, dump_file_path: str, settings: dict = None):
         }
         neo4j_conn.insert_process(
             dump_id, 
-            proc.get("PID"), 
-            proc.get("PPID"), 
-            proc.get("ImageFileName"),
+            pid, 
+            proc.get("PPID", 0), 
+            proc.get("ImageFileName", "Unknown"),
             metadata=metadata
         )
         
     # Insert properly parsed Volatility Network connection dictionaries
     for conn in results.get("windows.netscan", []):
+        pid = conn.get("PID")
+        if pid is None:
+            continue
+            
         neo4j_conn.insert_network_connection(
             dump_id, 
-            conn.get("PID"), 
-            conn.get("LocalAddr"), 
-            conn.get("LocalPort"), 
-            conn.get("ForeignAddr"), 
-            conn.get("ForeignPort"), 
-            conn.get("Protocol")
+            pid, 
+            conn.get("LocalAddr", "0.0.0.0"), 
+            conn.get("LocalPort", 0), 
+            conn.get("ForeignAddr", "0.0.0.0"), 
+            conn.get("ForeignPort", 0), 
+            conn.get("Proto") or conn.get("Protocol") or "UNKNOWN"
         )
     
     return {"status": "completed", "ai_verdict": ai_verdict}
