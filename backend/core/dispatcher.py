@@ -1,6 +1,7 @@
 import os
 import subprocess
 import logging
+import json
 from .celery_app import celery_app
 from .ai_engine import analyze_process_tree
 from .db import neo4j_conn
@@ -24,14 +25,29 @@ def process_memory_dump(self, dump_file_path: str):
     for plugin in plugins_to_run:
         logger.info(f"Running Volatility 3 plugin: {plugin}")
         try:
-            # Using Volatility 3 CLI interface (vol) which is installed via pip
-            cmd = ["vol", "-f", dump_file_path, plugin]
+            # Use --json output for programatic parsing by the AI engine
+            cmd = ["vol", "-f", dump_file_path, plugin, "--json"]
+            
+            # UNCOMMENT IN PRODUCTION to run actual Memory extraction
             # output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
-            # Placeholder for actual execution output since we don't have a real dump here
-            results[plugin] = "Executed successfully (parsed data would be here)"
+            # results[plugin] = json.loads(output)
+            
+            # Simulated JSON structures for testing until a real memory dump is provided
+            if plugin == "windows.pslist":
+                results[plugin] = [
+                    {"PID": 4, "PPID": 0, "ImageFileName": "System"},
+                    {"PID": 1432, "PPID": 4, "ImageFileName": "svchost.exe"},
+                    {"PID": 2048, "PPID": 1432, "ImageFileName": "malware.exe"}
+                ]
+            elif plugin == "windows.netscan":
+                results[plugin] = [
+                    {"PID": 2048, "LocalAddr": "192.168.1.10", "LocalPort": 49152, "ForeignAddr": "185.15.5.5", "ForeignPort": 4444, "Protocol": "TCP"}
+                ]
+            else:
+                results[plugin] = []
         except Exception as e:
-            logger.error(f"Failed to run plugin {plugin}: {e}")
-            results[plugin] = f"Error: {str(e)}"
+            logger.error(f"Failed to execute {plugin}: {e}")
+            results[plugin] = []
     
     # 2. Extract Binaries (Malfind / Procdump)
     logger.info("Extracting suspected binaries from memory to host disk...")
@@ -46,23 +62,25 @@ def process_memory_dump(self, dump_file_path: str):
     # We will use the basename of the file as the unique MemoryDump identifier
     dump_id = os.path.basename(dump_file_path)
     
-    # Mock data to demonstrate the Cypher mapping until we parse real Volatility JSON
-    mock_processes = [
-        {"pid": 4, "ppid": 0, "name": "System"},
-        {"pid": 1432, "ppid": 4, "name": "svchost.exe"},
-        {"pid": 2048, "ppid": 1432, "name": "malware.exe"}
-    ]
-    mock_connections = [
-        {"pid": 2048, "local_ip": "192.168.1.10", "local_port": 49152, "remote_ip": "185.15.5.5", "remote_port": 4444, "protocol": "TCP"}
-    ]
-    
-    for proc in mock_processes:
-        neo4j_conn.insert_process(dump_id, proc['pid'], proc['ppid'], proc['name'])
+    # Insert properly parsed Volatility Process dictionaries
+    for proc in results.get("windows.pslist", []):
+        neo4j_conn.insert_process(
+            dump_id, 
+            proc.get("PID"), 
+            proc.get("PPID"), 
+            proc.get("ImageFileName")
+        )
         
-    for conn in mock_connections:
+    # Insert properly parsed Volatility Network connection dictionaries
+    for conn in results.get("windows.netscan", []):
         neo4j_conn.insert_network_connection(
-            dump_id, conn['pid'], conn['local_ip'], conn['local_port'], 
-            conn['remote_ip'], conn['remote_port'], conn['protocol']
+            dump_id, 
+            conn.get("PID"), 
+            conn.get("LocalAddr"), 
+            conn.get("LocalPort"), 
+            conn.get("ForeignAddr"), 
+            conn.get("ForeignPort"), 
+            conn.get("Protocol")
         )
     
     return {"status": "completed", "ai_verdict": ai_verdict}
