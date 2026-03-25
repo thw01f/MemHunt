@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { ForceGraph2D } from 'react-force-graph-2d'
+import ForceGraph2D from 'react-force-graph-2d'
 import { Upload, Activity, ShieldAlert, Cpu } from 'lucide-react'
 import axios from 'axios'
 
