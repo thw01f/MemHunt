@@ -9,6 +9,7 @@ export default function MemHuntDashboard() {
   const [activeTab, setActiveTab] = useState('graph');
   const [graphMode, setGraphMode] = useState('all'); // 'all' or 'threats'
   const [selectedNode, setSelectedNode] = useState(null);
+  const [nodeMeta, setNodeMeta] = useState(null);
   
   const [yaraScanning, setYaraScanning] = useState(false);
   const [yaraResult, setYaraResult] = useState(null);
@@ -113,11 +114,23 @@ export default function MemHuntDashboard() {
     }
   };
 
-  const handleNodeClick = (node) => {
+  const handleNodeClick = async (node) => {
      setSelectedNode(node);
-     addLog(`Selected node: ${node.id}`);
+     setNodeMeta(null);
+     addLog(`Selected node: ${node.id}. Fetching deep forensics...`);
      setHexViewOpen(false);
      setYaraResult(null);
+     
+     if (dumpIdRef.current && node.pid) {
+         try {
+             const res = await axios.get(`${API_URL}/api/v1/node/${dumpIdRef.current}/${node.pid}`);
+             setNodeMeta(res.data);
+             addLog(`Node metadata loaded: ${res.data.name}`);
+         } catch (err) {
+             console.error("Deep forensics fetch error", err);
+             addLog("Warning: Could not enrich node with Neo4j backend data.");
+         }
+     }
   };
 
   const handleYaraScan = () => {
@@ -372,25 +385,24 @@ export default function MemHuntDashboard() {
         <div className="p-4 flex-1 overflow-y-auto space-y-4">
           <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">Process Identity Card</h3>
-             {selectedNode ? (
+             {selectedNode && nodeMeta ? (
                  <div className="text-[10px] text-gray-400 space-y-1 font-mono">
-                     <p><span className="text-green-500 font-bold">PID:</span> {selectedNode.pid || 'N/A'} <span className="text-green-500 font-bold ml-2">PPID:</span> {selectedNode.ppid || 'N/A'}</p>
-                     <p><span className="text-green-500 font-bold">Image:</span> {selectedNode.id}</p>
-                     <p><span className="text-green-500 font-bold">User SID:</span> S-1-5-18 (NT AUTHORITY\SYSTEM)</p>
-                     <p className="text-blue-400 mt-2 p-1 bg-[#000000] rounded overflow-x-auto whitespace-nowrap border border-[#30363d]">C:\Windows\System32\{selectedNode.id} -hidden</p>
+                     <p><span className="text-green-500 font-bold">PID:</span> {nodeMeta.pid || 'N/A'}</p>
+                     <p><span className="text-green-500 font-bold">Image:</span> {nodeMeta.name}</p>
+                     <p><span className="text-green-500 font-bold">User SID:</span> {nodeMeta.sid || 'N/A'}</p>
+                     <p className="text-blue-400 mt-2 p-1 bg-[#000000] rounded overflow-x-auto whitespace-nowrap border border-[#30363d]">{nodeMeta.cmdline || 'N/A'}</p>
                  </div>
              ) : (
-                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a node in the graph</p>
+                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a node to fetch data</p>
              )}
           </div>
 
           <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">Lucy AI SHAP Explainability</h3>
-             {verdict && selectedNode && selectedNode.group === 3 ? (
+             {nodeMeta && nodeMeta.shap_entropy > 5 ? (
                  <ul className="text-[10px] font-mono list-none mt-2 space-y-1">
-                     <li className="flex justify-between"><span className="text-red-400">+42%</span> <span className="text-gray-400">High VAD Heap Entropy (7.9)</span></li>
+                     <li className="flex justify-between"><span className="text-red-400">+{nodeMeta.shap_entropy}%</span> <span className="text-gray-400">High VAD Heap Entropy</span></li>
                      <li className="flex justify-between"><span className="text-red-400">+25%</span> <span className="text-gray-400">Suspicious imported API calls</span></li>
-                     <li className="flex justify-between"><span className="text-red-400">+15%</span> <span className="text-gray-400">Unbacked executable memory</span></li>
                  </ul>
              ) : (
                  <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">No threat data available</p>
@@ -401,30 +413,25 @@ export default function MemHuntDashboard() {
              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
                 Capa Capabilities <Search size={12}/>
              </h3>
-             {verdict ? (
+             {nodeMeta && nodeMeta.capa_hits && nodeMeta.capa_hits.length > 0 ? (
                  <div className="mt-3 flex flex-wrap gap-2">
-                     {verdict.mitre_attck.map((m, i) => (
+                     {nodeMeta.capa_hits.map((m, i) => (
                          <span key={i} className="text-[9px] bg-indigo-900/30 text-indigo-400 border border-indigo-500/50 px-2 py-1 rounded">{m}</span>
                      ))}
                  </div>
              ) : (
-                <p className="text-[10px] text-gray-500 uppercase tracking-wide mt-2">Waiting for binary extraction...</p>
+                <p className="text-[10px] text-gray-500 uppercase tracking-wide mt-2">No capabilities mapped</p>
              )}
           </div>
 
           <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">FLOSS Deobfuscated Strings</h3>
-             {selectedNode && selectedNode.group === 3 ? (
+             {nodeMeta && nodeMeta.floss_strings && nodeMeta.floss_strings.length > 0 ? (
                  <div className="h-24 overflow-y-auto bg-black p-2 rounded border border-[#30363d] text-[9px] font-mono text-gray-400 leading-relaxed font-bold">
-                     <p className="text-red-400">http://185.15.5.5/payload.bin</p>
-                     <p>GetProcAddress</p>
-                     <p>VirtualAllocEx</p>
-                     <p>CreateRemoteThread</p>
-                     <p className="text-yellow-500">Mozilla/5.0 (Windows NT 10.0; Win64; x64)</p>
-                     <p>Software\Microsoft\Windows\CurrentVersion\Run</p>
+                     {nodeMeta.floss_strings.map((s, i) => <p key={i} className={s.startsWith('http') ? 'text-red-400' : ''}>{s}</p>)}
                  </div>
              ) : (
-                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a malicious process node</p>
+                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">No strings extracted</p>
              )}
           </div>
 

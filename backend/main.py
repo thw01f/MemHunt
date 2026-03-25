@@ -66,3 +66,10 @@ async def get_task_status(task_id: str):
 async def get_graph(dump_id: str):
     data = neo4j_conn.get_graph_data(dump_id)
     return data
+
+@app.get("/api/v1/node/{dump_id}/{pid}")
+async def get_node_metadata(dump_id: str, pid: int):
+    details = neo4j_conn.get_node_details(dump_id, pid)
+    if not details:
+        raise HTTPException(status_code=404, detail="Node metadata missing.")
+    return details

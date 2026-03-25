@@ -21,7 +21,7 @@ class Neo4jConnection:
         if self.driver:
             self.driver.close()
 
-    def insert_process(self, dump_id, pid, ppid, name):
+    def insert_process(self, dump_id, pid, ppid, name, metadata=None):
         """
         Merge a Process node and link it to its Parent Process.
         """
@@ -31,7 +31,14 @@ class Neo4jConnection:
         query = """
         MERGE (dump:MemoryDump {id: $dump_id})
         MERGE (p:Process {pid: $pid, dump_id: $dump_id})
-          ON CREATE SET p.name = $name
+          ON CREATE SET 
+            p.name = $name,
+            p.sid = $sid,
+            p.cmdline = $cmdline,
+            p.shap_entropy = $shap_entropy,
+            p.floss_strings = $floss_strings,
+            p.capa_hits = $capa_hits,
+            p.is_malicious = $is_malicious
         MERGE (dump)-[:CONTAINS]->(p)
         
         // Link to parent if PPID is valid (ignoring 0/System)
@@ -42,7 +49,15 @@ class Neo4jConnection:
         """
         try:
             with self.driver.session() as session:
-                session.run(query, dump_id=dump_id, pid=pid, ppid=ppid, name=name)
+                meta = metadata or {}
+                session.run(query, dump_id=dump_id, pid=pid, ppid=ppid, name=name,
+                    sid=meta.get("SID", "S-1-5-18"),
+                    cmdline=meta.get("CommandLine", ""),
+                    shap_entropy=meta.get("SHAP", 0.0),
+                    floss_strings=meta.get("FLOSS", []),
+                    capa_hits=meta.get("CAPA", []),
+                    is_malicious=meta.get("Malicious", False)
+                )
         except Exception as e:
             logger.error(f"Error inserting process {pid}: {e}")
 
@@ -70,6 +85,19 @@ class Neo4jConnection:
                             remote_port=remote_port, protocol=protocol)
         except Exception as e:
             logger.error(f"Error inserting network connection for PID {pid}: {e}")
+
+    def get_node_details(self, dump_id: str, pid: int):
+        if not self.driver: return {}
+        query = "MATCH (p:Process {dump_id: $dump_id, pid: $pid}) RETURN p"
+        try:
+            with self.driver.session() as session:
+                res = session.run(query, dump_id=dump_id, pid=pid)
+                record = res.single()
+                if record:
+                    return dict(record["p"])
+        except Exception as e:
+            logger.error(f"Neo4j Fetch Error: {e}")
+        return {}
 
     def get_graph_data(self, dump_id: str):
         """
