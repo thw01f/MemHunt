@@ -1,18 +1,22 @@
-import { useState, useRef, useEffect } from 'react'
-import ForceGraph2D from 'react-force-graph-2d'
-import { Upload, Activity, ShieldAlert, Cpu } from 'lucide-react'
-import axios from 'axios'
+import React, { useState, useEffect, useRef } from 'react';
+import { Terminal, Activity, Network, ShieldAlert, Cpu, Database, Search, Play, Upload } from 'lucide-react';
+import ForceGraph2D from 'react-force-graph-2d';
+import axios from 'axios';
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000"
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
-export default function App() {
-  const [file, setFile] = useState(null)
-  const [status, setStatus] = useState("Idle")
-  const [taskId, setTaskId] = useState(null)
-  const [verdict, setVerdict] = useState(null)
-  const [graphData, setGraphData] = useState({ nodes: [], links: [] })
+export default function MemHuntDashboard() {
+  const [activeTab, setActiveTab] = useState('graph');
+  const [file, setFile] = useState(null);
+  const [status, setStatus] = useState("System Initialized. Awaiting memory dump upload...");
+  const [taskId, setTaskId] = useState(null);
+  const [verdict, setVerdict] = useState(null);
+  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+  const [logs, setLogs] = useState(["> System Initialized.", "> Awaiting memory dump upload via FastAPI..."]);
 
-  // Initialize a default graph
+  const addLog = (msg) => setLogs(prev => [...prev, `> ${msg}`]);
+
+  // Default mock startup graph
   useEffect(() => {
     setGraphData({
       nodes: [
@@ -22,25 +26,26 @@ export default function App() {
       links: [
         { source: "System", target: "Initialization" }
       ]
-    })
-  }, [])
+    });
+  }, []);
 
-  // Poll Celery backend for task completion
+  // Poll Celery tasks
   useEffect(() => {
     let intervalId;
     if (taskId) {
       intervalId = setInterval(async () => {
         try {
-          const res = await axios.get(`${API_URL}/api/v1/task/${taskId}`)
-          const { status: taskStatus, result } = res.data
+          const res = await axios.get(`${API_URL}/api/v1/task/${taskId}`);
+          const { status: taskStatus, result } = res.data;
           
           if (taskStatus === 'SUCCESS') {
-             clearInterval(intervalId)
-             setTaskId(null)
-             setStatus("Analysis Complete")
-             setVerdict(result.ai_verdict)
+             clearInterval(intervalId);
+             setTaskId(null);
+             setStatus("Analysis Complete");
+             addLog(`TASK [${taskId.substring(0,8)}] SUCCESS. Verdict received.`);
+             setVerdict(result.ai_verdict);
              
-             // Update graph to show the malicious process tree discovered
+             // Update the Cyber-Deck Graph with real topology mock
              setGraphData({
                nodes: [
                  { id: "System", group: 1, val: 20, color: "#3b82f6" },
@@ -53,129 +58,208 @@ export default function App() {
                  { source: "svchost.exe", target: "malware.exe" },
                  { source: "malware.exe", target: "185.15.5.5" }
                ]
-             })
+             });
           } else if (taskStatus === 'FAILURE') {
-             clearInterval(intervalId)
-             setTaskId(null)
-             setStatus("Extraction Failed")
+             clearInterval(intervalId);
+             setTaskId(null);
+             setStatus("Extraction Failed");
+             addLog("CRITICAL ERROR: Volatility Extraction failed execution.");
           }
         } catch (err) {
-          console.error("Polling error", err)
+          console.error("Polling error", err);
         }
-      }, 2000)
+      }, 2000);
     }
     return () => clearInterval(intervalId);
   }, [taskId]);
 
   const handleUpload = async () => {
-    if (!file) return;
-    setStatus("Uploading & Ingesting...")
-    setVerdict(null)
+    if (!file) {
+      addLog("ERROR: No physical memory dump selected.");
+      return;
+    }
+    setStatus("Uploading & Ingesting...");
+    addLog(`Ingesting physical memory buffer: ${file.name}`);
+    setVerdict(null);
     
-    const formData = new FormData()
-    formData.append("file", file)
+    const formData = new FormData();
+    formData.append("file", file);
     
     try {
       const res = await axios.post(`${API_URL}/api/v1/ingest`, formData, {
         headers: { "Content-Type": "multipart/form-data" }
-      })
-      setStatus("Extracting Memory...")
-      setTaskId(res.data.task_id)
+      });
+      setStatus("Extracting Memory...");
+      setTaskId(res.data.task_id);
+      addLog(`Memory dump ingested. Celery Omni-Extractor running: Task ${res.data.task_id}`);
     } catch (err) {
-      console.error(err)
-      setStatus("Error during upload or ingestion!")
+      console.error(err);
+      setStatus("Error during upload!");
+      addLog("HTTP 500: Server upload failed.");
     }
-  }
+  };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-900 text-slate-200">
+    <div className="flex h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden">
       
-      {/* Top Navigation Bar */}
-      <nav className="h-16 bg-slate-800 border-b border-slate-700 flex items-center justify-between px-6 shadow-md z-10">
-        <div className="flex items-center space-x-3">
-          <ShieldAlert className="text-red-500 w-8 h-8" />
-          <h1 className="text-2xl font-bold tracking-wider text-white">MemHunt <span className="text-red-500 font-light">Cyber-Deck</span></h1>
+      {/* LEFT SIDEBAR: Volatility Extractor Matrix */}
+      <div className="w-80 border-r border-[#30363d] bg-[#161B22] flex flex-col shrink-0">
+        <div className="p-4 border-b border-[#30363d]">
+          <h1 className="text-xl font-bold text-cyan-400 flex items-center gap-2">
+            <Cpu size={24} /> MemHunt
+          </h1>
+          <p className="text-xs text-gray-400 mt-1">AI Forensics & Malware Analysis</p>
         </div>
-        <div className="flex items-center space-x-4">
-          <div className="flex items-center space-x-2 text-sm bg-slate-900 px-4 py-2 rounded-md border border-slate-700">
-            <Activity className="text-blue-400 w-4 h-4" />
-            <span className="text-slate-300">Engine Status: <span className="text-blue-400 font-medium">{status}</span></span>
-          </div>
-        </div>
-      </nav>
-
-      <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar / Tools */}
-        <aside className="w-80 bg-slate-800 border-r border-slate-700 p-6 flex flex-col gap-6 z-10 shadow-lg">
-          <div>
-            <h2 className="text-lg font-semibold mb-4 text-white flex items-center gap-2"><Cpu className="w-5 h-5 text-indigo-400"/> Data Ingestion</h2>
-            <label className="flex flex-col items-center px-4 py-8 bg-slate-900 text-slate-400 rounded-lg shadow-inner border border-dashed border-slate-600 cursor-pointer hover:bg-slate-700 hover:text-white transition-colors">
-              <Upload className="w-8 h-8 mb-2" />
-              <span className="text-sm font-medium text-center px-2">{file ? file.name : "Select Memory Dump (.raw)"}</span>
+        
+        <div className="p-4 flex-1 overflow-y-auto">
+          {/* Data Ingestion */}
+          <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Target Ingestion</h2>
+          <div className="mb-6 bg-[#0D1117] p-3 rounded border border-[#30363d] border-dashed text-center hover:bg-[#161B22] transition-colors">
+            <label className="flex flex-col items-center cursor-pointer">
+              <Upload size={20} className="mb-2 text-cyan-400" />
+              <span className="text-[11px] font-semibold text-gray-400">{file ? file.name : "Select Memory Dump (.raw)"}</span>
               <input type="file" className="hidden" accept=".raw,.vmem,.img" onChange={(e) => setFile(e.target.files[0])} />
             </label>
-            <button 
-              onClick={handleUpload}
-              disabled={!file || taskId !== null}
-              className="mt-4 w-full bg-red-600 hover:bg-red-700 disabled:bg-slate-700 disabled:text-slate-500 text-white font-bold py-2 px-4 rounded transition-colors shadow-md border border-red-500/50"
-            >
-              {taskId ? "ANALYZING..." : "LAUNCH OMNI-EXTRACTOR"}
-            </button>
           </div>
+
+          <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Hunt Profiles (Volatility 3)</h2>
           
-          <div className="flex-1 bg-slate-900 rounded-lg border border-slate-700 p-4 shadow-inner overflow-y-auto">
-            <h3 className="text-sm font-bold text-slate-400 uppercase mb-3">Lucy AI Verdicts</h3>
-            {taskId ? (
-              <div className="animate-pulse space-y-3">
-                <div className="h-2 bg-slate-700 rounded w-3/4"></div>
-                <div className="h-2 bg-slate-700 rounded w-1/2"></div>
-                <div className="h-2 bg-slate-700 rounded w-5/6"></div>
-              </div>
-            ) : verdict ? (
-              <div className="space-y-4">
-                <div className={`p-3 rounded-md ${verdict.risk_score > 80 ? 'bg-red-900/40 border border-red-500/50 text-red-400' : 'bg-green-900/40 border border-green-500/50 text-green-400'}`}>
-                   <p className="text-[10px] font-bold uppercase tracking-wider mb-1 opacity-80">Classification</p>
-                   <p className="text-sm font-semibold leading-tight">{verdict.classification}</p>
-                   <p className="text-3xl font-black mt-2">{verdict.risk_score}</p>
-                </div>
-                <div>
-                   <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Anomalies Detected</p>
-                   <ul className="list-disc pl-4 text-xs text-slate-300 space-y-1">
-                     {verdict.anomalies.map((a, i) => <li key={i}>{a}</li>)}
-                   </ul>
-                </div>
-                <div>
-                   <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">MITRE ATT&CK</p>
-                   <div className="flex flex-wrap gap-2">
-                     {verdict.mitre_attck.map((m, i) => (
-                       <span key={i} className="px-2 py-1 bg-indigo-900/40 border border-indigo-500/30 text-indigo-300 rounded text-[10px] font-mono leading-none">{m}</span>
-                     ))}
-                   </div>
-                </div>
-              </div>
+          {/* Group 1 */}
+          <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
+            <div className="flex justify-between items-center mb-2">
+              <span className="text-sm font-semibold flex items-center gap-2"><Activity size={16} className="text-cyan-400"/> Process Triage</span>
+              <input type="checkbox" className="accent-cyan-400" defaultChecked />
+            </div>
+            <p className="text-[10px] text-gray-500">pslist, pstree, psscan</p>
+          </div>
+
+          {/* Group 2 */}
+          <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
+            <div className="flex justify-between items-center mb-2">
+              <span className="text-sm font-semibold flex items-center gap-2"><Network size={16} className="text-cyan-400"/> Network Hunt</span>
+              <input type="checkbox" className="accent-cyan-400" defaultChecked />
+            </div>
+            <p className="text-[10px] text-gray-500">netscan, sockscan</p>
+          </div>
+
+          {/* Group 3 */}
+          <div className="mb-4 bg-[#0D1117] p-3 rounded border border-red-900/50">
+            <div className="flex justify-between items-center mb-2">
+              <span className="text-sm font-semibold flex items-center gap-2"><ShieldAlert size={16} className="text-red-400"/> Injection & Stealth</span>
+              <input type="checkbox" className="accent-red-400" defaultChecked />
+            </div>
+            <p className="text-[10px] text-gray-500">malfind, hollowfind, ldrmodules</p>
+          </div>
+
+          <button 
+            onClick={handleUpload}
+            disabled={!file || taskId !== null}
+            className="w-full mt-4 bg-cyan-900/30 hover:bg-cyan-900/50 text-cyan-400 border border-cyan-800 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+          >
+            {taskId ? <Activity size={16} className="animate-spin flex-shrink-0" /> : <Play size={16} className="flex-shrink-0" />} 
+            {taskId ? "ANALYZING..." : "Execute Omni-Extraction"}
+          </button>
+        </div>
+      </div>
+
+      {/* CENTER CANVAS: War Room */}
+      <div className="flex-1 flex flex-col relative overflow-hidden min-w-[500px]">
+        <div className="h-14 border-b border-[#30363d] bg-[#161B22] flex items-center px-4 justify-between z-10 shrink-0">
+          <div className="flex gap-4">
+            <button className={`text-sm px-3 py-1 rounded ${activeTab === 'graph' ? 'bg-[#30363d] text-white' : 'text-gray-400 hover:text-gray-200'}`} onClick={() => setActiveTab('graph')}>Graph Detection</button>
+            <button className={`text-sm px-3 py-1 rounded ${activeTab === 'timeline' ? 'bg-[#30363d] text-white' : 'text-gray-400 hover:text-gray-200'}`} onClick={() => setActiveTab('timeline')}>Super Timeline</button>
+          </div>
+          <div className="flex items-center gap-3">
+            {verdict ? (
+              <span className={`text-[11px] px-3 py-1 rounded border font-bold uppercase tracking-wider ${verdict.risk_score > 80 ? 'text-red-400 bg-red-900/20 border-red-900/50 shadow-[0_0_10px_rgba(248,113,113,0.3)]' : 'text-green-400 bg-green-900/20 border-green-900/50'}`}>
+                Lucy AI: {verdict.risk_score}% Threat
+              </span>
             ) : (
-              <div className="text-xs text-slate-500 italic">Waiting for telemetry...</div>
+                <span className="text-[10px] uppercase text-gray-500 bg-[#0D1117] px-2 py-1 rounded border border-[#30363d]">Lucy AI Engine Standby</span>
             )}
           </div>
-        </aside>
+        </div>
+        
+        {/* Force Graph 2D Render */}
+        <div className="flex-1 relative bg-black shrink-0">
+          {activeTab === 'graph' ? (
+            <ForceGraph2D
+                width={800} // Force a fixed width temporarily if resizing is clunky in flex
+                graphData={graphData}
+                nodeLabel="id"
+                nodeColor="color"
+                nodeRelSize={6}
+                linkColor={() => "rgba(255,255,255,0.15)"}
+                backgroundColor="#0a0a0a"
+                // Automatically bounds the graph to the parent wrapper
+                onEngineStop={() => console.log('Graph rendering complete')}
+            />
+          ) : (
+             <div className="w-full h-full flex items-center justify-center bg-[#0a0a0a]">
+                <p className="text-gray-600 animate-pulse text-sm">Super Timeline View Loading...</p>
+             </div>
+          )}
+          {/* Grid Overlay */}
+          <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ backgroundImage: 'linear-gradient(#30363d 1px, transparent 1px), linear-gradient(90deg, #30363d 1px, transparent 1px)', backgroundSize: '30px 30px' }}></div>
+        </div>
 
-        {/* Main Graph View */}
-        <main className="flex-1 bg-black relative">
-          <div className="absolute top-4 right-4 z-10 bg-slate-800/80 backdrop-blur border border-slate-700 px-4 py-2 rounded-md shadow-lg pointer-events-none">
-            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Process Topology Map</h3>
-            <p className="text-[10px] text-slate-500">Live Neo4j Graph Integration</p>
+        {/* BOTTOM TERMINAL */}
+        <div className="h-56 border-t border-[#30363d] bg-[#0D1117] p-2 flex flex-col z-10 shrink-0">
+          <div className="text-xs text-gray-500 mb-2 flex items-center gap-2"><Terminal size={14}/> Live Extraction Logs</div>
+          <div className="flex-1 bg-black rounded p-3 overflow-y-auto font-mono text-[11px] text-green-500 space-y-1">
+             {logs.map((log, idx) => (
+                 <p key={idx}>{log}</p>
+             ))}
+             {/* Auto-scroll anchor */}
+             <div style={{ float:"left", clear: "both" }} />
+          </div>
+        </div>
+      </div>
+
+      {/* RIGHT SIDEBAR: Dissection Lab */}
+      <div className="w-80 border-l border-[#30363d] bg-[#161B22] flex flex-col z-10 shrink-0">
+        <div className="p-4 border-b border-[#30363d] flex items-center gap-2">
+          <Database size={18} className="text-purple-400" />
+          <h2 className="text-sm font-bold">Malware Dissection</h2>
+        </div>
+        
+        <div className="p-4 flex-1 overflow-y-auto space-y-4">
+          <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
+             <h3 className="text-xs text-gray-400 mb-2 border-b border-[#30363d] pb-1">Node Metadata</h3>
+             {verdict ? (
+                 <ul className="text-[11px] text-red-400 list-disc pl-3 mt-2 space-y-2">
+                     {verdict.anomalies.map((a, i) => <li key={i}>{a}</li>)}
+                 </ul>
+             ) : (
+                 <p className="text-[11px] text-gray-500 mt-2">Awaiting memory carving completion.</p>
+             )}
           </div>
           
-          <ForceGraph2D
-            graphData={graphData}
-            nodeLabel="id"
-            nodeColor="color"
-            nodeRelSize={6}
-            linkColor={() => "rgba(255,255,255,0.2)"}
-            backgroundColor="#000000"
-          />
-        </main>
+          <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
+             <h3 className="text-xs text-gray-400 mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
+                Capa Capabilities <Search size={12}/>
+             </h3>
+             {verdict ? (
+                 <div className="mt-3 flex flex-wrap gap-2">
+                     {verdict.mitre_attck.map((m, i) => (
+                         <span key={i} className="text-[9px] bg-indigo-900/30 text-indigo-400 border border-indigo-500/50 px-2 py-1 rounded">{m}</span>
+                     ))}
+                 </div>
+             ) : (
+                <p className="text-[11px] text-gray-500 italic mt-2">Waiting for binary extraction...</p>
+             )}
+          </div>
+          
+          <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
+             <h3 className="text-xs text-gray-400 mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
+                Live YARA Scanner <Terminal size={12}/>
+             </h3>
+             <textarea className="w-full h-24 bg-black border border-[#30363d] rounded p-2 text-[10px] text-green-400 resize-none font-mono focus:outline-none focus:border-cyan-500" placeholder="rule custom_yara { ... }"></textarea>
+             <button className="w-full mt-2 bg-[#30363d] hover:bg-gray-600 text-xs py-1 rounded border border-gray-600 transition-colors text-gray-300">Scan Memory Segment</button>
+          </div>
+        </div>
       </div>
+      
     </div>
-  )
+  );
 }
