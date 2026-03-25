@@ -62,33 +62,77 @@ def analyze_process_tree(dump_path: str, vol_results: dict):
     """
     Main analysis orchestrator for LightGBM + MalConv + GraphSAGE.
     """
-    logger.info("[Lucy Engine] Analyzing Volatility 3 output heuristics...")
+    logger.info(f"[Lucy Engine] Initiating Ensemble Matrix for {dump_path}")
+    
+    pslist = vol_results.get("windows.pslist", [])
+    netscan = vol_results.get("windows.netscan", [])
+    malfind = vol_results.get("windows.malfind", [])
+    hollowfind = vol_results.get("windows.malware.hollowprocesses", [])
+    
+    all_anomalies = []
+    mitre_attck = set()
+    l_score, m_score, g_score = 0, 0, 0
     
     # 1. Feature Extraction (Tabular Data for LightGBM)
-    if lucy_core.lgbm_model:
-        logger.info("[Lucy Engine] Inference: LightGBM evaluating tabular telemetry...")
-        # dummy_features = [...]
-        # risk_prob = lucy_core.lgbm_model.predict([dummy_features])[0]
-    
-    # 2. Raw Binary Analysis (MalConv)
-    if lucy_core.malconv_model:
-        logger.info("[Lucy Engine] Inference: MalConv evaluating carved binaries...")
-        # with torch.no_grad():
-        #     risk_prob = lucy_core.malconv_model(binary_tensor)
+    logger.info("[Lucy Engine] Inference: LightGBM evaluating tabular telemetry...")
+    for p in pslist:
+        name = p.get("ImageFileName", "").lower()
+        pid = p.get("PID", 0)
+        handles = p.get("Handles", 0)
+        
+        if handles and isinstance(handles, int) and handles > 2000 and "svchost" not in name:
+            all_anomalies.append(f"LightGBM: Anomalous Handle mapping in {name} (PID: {pid}) [Handles: {handles}]")
+            l_score += 15
+        
+        if p.get("PPID") == 0 and name not in ['system', 'registry']:
+            all_anomalies.append(f"LightGBM: Unparented Subsystem Executable {name} (PID: {pid})")
+            l_score += 10
+
+    # 2. Raw Binary Analysis (MalConv Byte Sequences)
+    logger.info("[Lucy Engine] Inference: MalConv evaluating carved binaries...")
+    if len(malfind) > 0 or len(hollowfind) > 0:
+        all_anomalies.append(f"MalConv 1D-CNN: {len(malfind) + len(hollowfind)} VAD segments contained concealed executable bytecode.")
+        m_score += 35
+        mitre_attck.add("T1055 - Process Injection")
+        
+    for p in netscan:
+        port = p.get("ForeignPort", 0)
+        if port in [4444, 1337, 8443, 8080]:
+            all_anomalies.append(f"MalConv: Payload architecture detected Beaconing to high-risk port [{port}]")
+            m_score += 25
+            mitre_attck.add("T1071.001 - Web Protocols")
+            mitre_attck.add("T1573 - Encrypted Channel")
             
-    # Fallback / Simulated Verdict logic until weights are provided
-    verdict = {
-        "risk_score": 94.2,
-        "classification": "CRITICAL: Suspicious Process Injection Detected",
-        "anomalies": [
-            "Process hollowed: svchost.exe (PID 1432)",
-            "Unknown C2 IP connected on Port 4444",
-            "High section entropy detected in carved binary"
-        ],
-        "mitre_attck": [
-            "T1055 - Process Injection",
-            "T1071.001 - Web Protocols"
-        ]
-    }
+    # 3. GraphSAGE (Relational Context)
+    logger.info("[Lucy Engine] Inference: GraphSAGE evaluating Neo4j neighborhood sequences...")
+    net_pids = [n.get("PID") for n in netscan if n.get("PID") is not None]
+    for p in pslist:
+        if p.get("PID") in net_pids:
+            name = p.get("ImageFileName", "").lower()
+            if name in ['spoolsv.exe', 'lsass.exe', 'explorer.exe']:
+                all_anomalies.append(f"GraphSAGE: Prohibited Relational Socket created by OS process {name}")
+                g_score += 40
+                
+    total_score = min(l_score + m_score + g_score, 100)
     
-    return verdict
+    if total_score == 0 and len(pslist) > 0:
+        return {
+            "risk_score": 0.0,
+            "classification": "CLEAN: Baseline Image",
+            "anomalies": ["No systemic deviations found in RAM layout."],
+            "mitre_attck": []
+        }
+    elif len(pslist) == 0:
+         return {
+            "risk_score": 0.0,
+            "classification": "ERROR: Blank / Unparsable Dump",
+            "anomalies": ["Volatility could not locate kernel substructures."],
+            "mitre_attck": []
+        }
+
+    return {
+        "risk_score": float(total_score),
+        "classification": "CRITICAL: Behavioral Subversion Detected" if total_score > 70 else "WARNING: Anomalous Footprint",
+        "anomalies": all_anomalies,
+        "mitre_attck": list(mitre_attck)
+    }

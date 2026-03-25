@@ -33,46 +33,60 @@ def process_memory_dump(self, dump_file_path: str, settings: dict = None):
         plugins_to_run.extend([f"{detected_os}.malfind", f"{detected_os}.malware.hollowprocesses"])
     
     results = {}
+    dump_id = os.path.basename(dump_file_path)
     
-    for plugin in plugins_to_run:
-        logger.info(f"Running Volatility 3 plugin: {plugin}")
+    # [FEATURE] Physical JSON Case Load Bypass
+    if dump_file_path.endswith('.json'):
+        logger.info(f"Bypassing Volatility - Loading Physical Case JSON: {dump_file_path}")
         try:
-            # Volatility 3 uses -r json for JSON rendering, NOT --json
-            cmd = ["vol", "-f", dump_file_path, "-r", "json", plugin]
-            
-            # Execute actual Volatility 3 plugins against the physical memory dump
-            output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
-            try:
-                # Volatility JSON output is sometimes wrapped or contains precursor text.
-                # Find the first '[' to parse the JSON array natively.
-                json_start = output.find('[')
-                if json_start != -1:
-                    clean_json = output[json_start:]
-                    results[plugin] = json.loads(clean_json)
-                else:
-                    results[plugin] = []
-            except json.JSONDecodeError:
-                logger.error(f"Failed to parse JSON from plugin {plugin}. Output rules violated.")
-                results[plugin] = []
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Volatility Execution Failed on {plugin}: {e.output}")
-            results[plugin] = []
+            with open(dump_file_path, 'r') as f:
+                case_data = json.load(f)
+                results = case_data.get("telemetry", case_data)
+                ai_verdict = case_data.get("verdict", analyze_process_tree(dump_file_path, results))
         except Exception as e:
-            logger.error(f"Failed to execute {plugin}: {e}")
-            results[plugin] = []
+            logger.error(f"Failed to load legacy JSON case: {e}")
+            return {"status": "failed", "error": "Invalid legacy JSON case file."}
+            
+    else:
+        for plugin in plugins_to_run:
+            logger.info(f"Running Volatility 3 plugin: {plugin}")
+            try:
+                cmd = ["vol", "-f", dump_file_path, "-r", "json", plugin]
+                output = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+                try:
+                    json_start = output.find('[')
+                    if json_start != -1:
+                        clean_json = output[json_start:]
+                        results[plugin] = json.loads(clean_json)
+                    else:
+                        results[plugin] = []
+                except json.JSONDecodeError:
+                    logger.error(f"Failed to parse JSON from plugin {plugin}. Output rules violated.")
+                    results[plugin] = []
+            except subprocess.CalledProcessError as e:
+                logger.error(f"Volatility Execution Failed on {plugin}: {e.output}")
+                results[plugin] = []
+            except Exception as e:
+                logger.error(f"Failed to execute {plugin}: {e}")
+                results[plugin] = []
+        
+        # 2. Extract Binaries (Malfind / Procdump)
+        logger.info("Extracting suspected binaries from memory to host disk...")
     
-    # 2. Extract Binaries (Malfind / Procdump)
-    logger.info("Extracting suspected binaries from memory to host disk...")
-    
-    # 3. AI Engine Analysis
-    logger.info("Initializing Lucy AI Engine for deep enrichment...")
-    ai_verdict = analyze_process_tree(dump_file_path, results)
-    
+        # 3. AI Engine Analysis
+        logger.info("Initializing Lucy AI Engine for deep enrichment...")
+        ai_verdict = analyze_process_tree(dump_file_path, results)
+        
+        # Export Physical Case mapping
+        try:
+            case_path = os.path.join("/app/cases", f"{dump_id}.json")
+            with open(case_path, 'w') as f:
+                json.dump({"dump_id": dump_id, "verdict": ai_verdict, "telemetry": results}, f)
+        except Exception as e:
+            logger.error(f"Failed to serialize physical case JSON: {e}")
+            
     # 4. Ingest into Neo4j
     logger.info("Mapping execution nodes into Graph Database (Neo4j)...")
-    
-    # We will use the basename of the file as the unique MemoryDump identifier
-    dump_id = os.path.basename(dump_file_path)
     
     # Insert properly parsed Volatility Process dictionaries
     for proc in results.get("windows.pslist", []):
