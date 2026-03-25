@@ -143,6 +143,28 @@ class Neo4jConnection:
             logger.error(f"VAD Fetch Error: {e}")
         return blocks
 
+    def get_all_cases(self):
+        if not self.driver: return []
+        query = """
+        MATCH (p:Process)
+        WITH p.dump_id AS dump_id, collect(p) AS nodes
+        RETURN dump_id, size(nodes) AS total_nodes, size([n IN nodes WHERE n.is_malicious = true | n]) AS malicious_nodes
+        ORDER BY dump_id DESC
+        """
+        cases = []
+        try:
+            with self.driver.session() as session:
+                res = session.run(query)
+                for r in res:
+                    cases.append({
+                        "dump_id": r["dump_id"],
+                        "total_nodes": r["total_nodes"],
+                        "malicious_nodes": r["malicious_nodes"]
+                    })
+        except Exception as e:
+            logger.error(f"Cases Fetch Error: {e}")
+        return cases
+
     def get_graph_data(self, dump_id: str):
         """
         Query the Neo4j graph for a specific dump_id and return it in a format

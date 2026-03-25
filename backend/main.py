@@ -81,3 +81,7 @@ async def get_timeline(dump_id: str):
 @app.get("/api/v1/vad/{dump_id}")
 async def get_vad(dump_id: str):
     return neo4j_conn.get_vad_blocks(dump_id)
+
+@app.get("/api/v1/cases")
+async def get_cases():
+    return neo4j_conn.get_all_cases()

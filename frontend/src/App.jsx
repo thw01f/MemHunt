@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Terminal, Activity, Network, ShieldAlert, Cpu, Database, Search, Play, Upload, Clock } from 'lucide-react';
+import { Terminal, Activity, Network, ShieldAlert, Cpu, Database, Search, Play, Upload, Clock, Archive, X } from 'lucide-react';
 import ForceGraph2D from 'react-force-graph-2d';
 import axios from 'axios';
 
@@ -34,6 +34,8 @@ export default function MemHuntDashboard() {
   const [timeline, setTimeline] = useState([]);
   const [vadBlocks, setVadBlocks] = useState([]);
   const [osDetails, setOsDetails] = useState("UNVERIFIED");
+  const [showCasesModal, setShowCasesModal] = useState(false);
+  const [cases, setCases] = useState([]);
 
   // Removed mock default graph initialization.
   // Graph remains empty until actual Volatility extraction executes and Neo4j ingests it.
@@ -133,6 +135,46 @@ export default function MemHuntDashboard() {
              addLog("Warning: Could not enrich node with Neo4j backend data.");
          }
      }
+  };
+
+  const fetchCases = async () => {
+      try {
+          const res = await axios.get(`${API_URL}/api/v1/cases`);
+          setCases(res.data);
+          setShowCasesModal(true);
+      } catch (err) {
+          console.error(err);
+      }
+  };
+
+  const loadHistoricalCase = async (dumpId) => {
+      setShowCasesModal(false);
+      setBooting(true);
+      setFile(new File([], dumpId)); 
+      dumpIdRef.current = dumpId;
+      addLog(`[System] Re-attaching to historical Neo4j telemetry for: ${dumpId}...`);
+      
+      try {
+          const graphRes = await axios.get(`${API_URL}/api/v1/graph/${dumpId}`);
+          setGraphData(graphRes.data);
+          
+          const timeRes = await axios.get(`${API_URL}/api/v1/timeline/${dumpId}`);
+          setTimeline(timeRes.data);
+          
+          const vadRes = await axios.get(`${API_URL}/api/v1/vad/${dumpId}`);
+          setVadBlocks(vadRes.data);
+          
+          setStatus("Analysis Complete");
+          setVerdict({ classification: "HISTORICAL RESTORE: Analysis Cached", risk_score: 0, anomalies: [], mitre_attck: []});
+          addLog(`[System] Graph topology and timelines re-linked. Restored ${graphRes.data.nodes.length} nodes successfully.`);
+          
+          setOsDetails("CACHED STATE RECOVERED");
+          setTimeout(() => setBooting(false), 800);
+      } catch (err) {
+          console.error(err);
+          addLog(`[Error] Failed to fetch graph objects for ${dumpId}.`);
+          setBooting(false);
+      }
   };
 
   const handleYaraScan = () => {
@@ -238,6 +280,13 @@ export default function MemHuntDashboard() {
             {taskId ? <Activity size={14} className="animate-spin flex-shrink-0" /> : <Play size={14} className="flex-shrink-0" />} 
             {taskId ? "ANALYZING..." : "Execute Omni-Extraction"}
           </button>
+
+          <button 
+             onClick={fetchCases}
+             className="w-full mt-2 bg-[#0a0a0a] border border-[#30363d] hover:border-blue-500 text-gray-300 hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest"
+          >
+             <Archive size={14} /> Browse Case History
+          </button>
           
           <button className="w-full mt-2 bg-[#000000] text-gray-500 border border-[#30363d] hover:bg-[#30363d] hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest">
             DOWNLOAD IOC STIX/JSON
@@ -284,13 +333,63 @@ export default function MemHuntDashboard() {
             <ForceGraph2D
                 width={800} // Force a fixed width temporarily if resizing is clunky in flex
                 graphData={graphData}
-                nodeLabel="id"
-                nodeColor="color"
+                nodeLabel={() => ""} // Custom labels via canvas render
                 nodeRelSize={6}
                 linkColor={() => "rgba(255,255,255,0.15)"}
                 backgroundColor="#0a0a0a"
-                // Automatically bounds the graph to the parent wrapper
-                onEngineStop={() => console.log('Graph rendering complete')}
+                onNodeClick={handleNodeClick}
+                nodeCanvasObject={(node, ctx, globalScale) => {
+                    const isMalicious = node.group === 3;
+                    const isNetwork = node.group === 2;
+                    const isSystem = node.group === 1;
+                    const isSelected = selectedNode?.id === node.id;
+                    
+                    const size = isSelected ? 8 : 6;
+                    
+                    if (isMalicious) {
+                        ctx.beginPath();
+                        ctx.arc(node.x, node.y, size * 2.2, 0, 2 * Math.PI, false);
+                        ctx.fillStyle = 'rgba(239, 68, 68, 0.15)'; 
+                        ctx.fill();
+                        ctx.beginPath();
+                        ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
+                        ctx.fillStyle = 'rgba(239, 68, 68, 0.4)'; 
+                        ctx.fill();
+                    }
+                    
+                    ctx.beginPath();
+                    if (isNetwork) {
+                        ctx.moveTo(node.x, node.y - size * 1.2);
+                        ctx.lineTo(node.x + size * 1.2, node.y);
+                        ctx.lineTo(node.x, node.y + size * 1.2);
+                        ctx.lineTo(node.x - size * 1.2, node.y);
+                        ctx.closePath();
+                    } else {
+                        ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
+                    }
+                    
+                    ctx.fillStyle = isSelected ? '#ffffff' : (isMalicious ? '#ef4444' : (isNetwork ? '#eab308' : '#3b82f6'));
+                    ctx.fill();
+                    
+                    ctx.lineWidth = isSelected ? 2 : 1;
+                    ctx.strokeStyle = '#000000';
+                    ctx.stroke();
+
+                    const label = node.id;
+                    const fontSize = isSelected ? 5 : 4;
+                    ctx.font = `${isSelected ? 'bold ' : ''}${fontSize}px Sans-Serif`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'top';
+                    
+                    const textWidth = ctx.measureText(label).width;
+                    const bckgDimensions = [textWidth, fontSize].map(n => n + fontSize * 0.4); 
+                    
+                    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                    ctx.fillRect(node.x - bckgDimensions[0] / 2, node.y + size + 1, bckgDimensions[0], bckgDimensions[1]);
+                    
+                    ctx.fillStyle = isSelected ? '#ffffff' : (isMalicious ? '#fca5a5' : '#9ca3af');
+                    ctx.fillText(label, node.x, node.y + size + 2);
+                }}
             />
           ) : activeTab === 'timeline' ? (
              <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10">
@@ -482,6 +581,52 @@ export default function MemHuntDashboard() {
         </div>
       </div>
       
+      {showCasesModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-8">
+            <div className="bg-[#0D1117] border border-[#30363d] rounded-lg w-full max-w-3xl flex flex-col shadow-2xl overflow-hidden">
+                <div className="flex items-center justify-between p-4 border-b border-[#30363d] bg-[#000000]">
+                    <h3 className="font-bold text-white flex items-center gap-2"><Database size={16} className="text-blue-500"/> Neo4j Case Persistence Archive</h3>
+                    <button onClick={() => setShowCasesModal(false)} className="text-gray-500 hover:text-white">
+                        <X size={16} />
+                    </button>
+                </div>
+                <div className="p-6 overflow-y-auto max-h-[60vh] bg-[#000000]">
+                    {cases.length === 0 ? (
+                        <div className="text-center text-gray-500 py-12 font-mono text-[11px] uppercase tracking-widest border border-[#30363d] bg-[#0D1117] rounded">
+                            No archived memory dumps found in the Graph Database.
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {cases.map((c, i) => (
+                                <div key={i} className="border border-[#30363d] bg-[#0D1117] rounded p-4 group hover:border-[#3b82f6] shadow-lg transition-colors cursor-pointer relative overflow-hidden" onClick={() => loadHistoricalCase(c.dump_id)}>
+                                    <div className="absolute top-0 left-0 w-1 h-full bg-blue-600 group-hover:bg-blue-400"></div>
+                                    <div className="flex items-center justify-between mb-4 ml-2">
+                                        <div className="font-bold text-gray-200 font-mono flex items-center gap-2">
+                                            <Archive size={14} className="text-gray-500"/> {c.dump_id}
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2 text-[10px] font-mono uppercase tracking-widest ml-2">
+                                        <div className="bg-[#000000] p-3 rounded border border-[#30363d]">
+                                            <div className="text-gray-500">Entities Mapped</div>
+                                            <div className="text-blue-400 font-bold text-xl mt-1">{c.total_nodes}</div>
+                                        </div>
+                                        <div className="bg-[#000000] p-3 rounded border border-[#30363d]">
+                                            <div className="text-gray-500">Threat Indicators</div>
+                                            <div className="text-red-500 font-bold text-xl mt-1">{c.malicious_nodes}</div>
+                                        </div>
+                                    </div>
+                                    <div className="mt-4 ml-2 w-full bg-[#000000] border border-[#30363d] text-blue-500 text-center py-2 rounded text-[11px] font-bold tracking-widest uppercase group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                                        Restore Session Topology
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+      )}
+
     </div>
   );
 }
