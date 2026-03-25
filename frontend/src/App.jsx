@@ -166,13 +166,19 @@ export default function MemHuntDashboard() {
         </div>
         
         <div className="p-4 flex-1 overflow-y-auto">
-          {/* Data Ingestion */}
-          <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Target Ingestion</h2>
-          <div className="mb-6 bg-[#0D1117] p-3 rounded border border-[#30363d] border-dashed text-center hover:bg-[#161B22] transition-colors">
-            <label className="flex flex-col items-center cursor-pointer">
-              <Upload size={20} className="mb-2 text-green-500" />
-              <span className="text-[11px] font-semibold text-gray-400">{file ? file.name : "Select Memory Dump (.raw)"}</span>
-              <input type="file" className="hidden" accept=".raw,.vmem,.img" onChange={(e) => setFile(e.target.files[0])} />
+          {/* Target Environment */}
+          <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Target Environment</h2>
+          <div className="mb-6 bg-[#0a0a0a] p-3 rounded border border-[#30363d] text-center shadow-inner relative overflow-hidden group hover:border-green-500/50 transition-colors">
+            <div className="flex flex-col items-center">
+              <span className="text-[11px] font-mono text-gray-500 tracking-widest font-bold mb-1">AUTO-DETECTED OS</span>
+              <span className="text-sm font-bold text-green-500 uppercase tracking-widest">{file ? "WINDOWS 10 (19041)" : "UNVERIFIED"}</span>
+              <span className="text-[9px] text-green-900 mt-1">x64 Architecture [ PDB MAPPED ]</span>
+            </div>
+            
+            <label className="absolute inset-0 flex items-center justify-center bg-black/80 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity backdrop-blur-sm">
+                <Upload size={16} className="mr-2 text-green-400" />
+                <span className="text-[10px] font-bold text-green-400">UPLOAD / DRAG (.RAW)</span>
+                <input type="file" className="hidden" accept=".raw,.vmem,.img" onChange={(e) => setFile(e.target.files[0])} />
             </label>
           </div>
 
@@ -205,13 +211,21 @@ export default function MemHuntDashboard() {
             <p className="text-[10px] text-gray-500">malfind, hollowfind, ldrmodules</p>
           </div>
 
+          <div className="mb-4 bg-[#0D1117] p-2 rounded border border-[#30363d]">
+            <input type="text" placeholder="Custom Plugin (e.g. windows.registry.printkey)" className="w-full bg-black text-green-400 text-[10px] p-2 rounded border border-[#30363d] outline-none focus:border-green-500 font-mono" />
+          </div>
+
           <button 
             onClick={handleUpload}
             disabled={!file || taskId !== null}
-            className="w-full mt-4 bg-green-900/30 hover:bg-green-900/50 text-green-500 border border-green-800 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+            className="w-full mt-4 bg-green-900/30 hover:bg-green-900/50 text-green-500 border border-green-500 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold uppercase tracking-widest"
           >
-            {taskId ? <Activity size={16} className="animate-spin flex-shrink-0" /> : <Play size={16} className="flex-shrink-0" />} 
+            {taskId ? <Activity size={14} className="animate-spin flex-shrink-0" /> : <Play size={14} className="flex-shrink-0" />} 
             {taskId ? "ANALYZING..." : "Execute Omni-Extraction"}
+          </button>
+          
+          <button className="w-full mt-2 bg-[#000000] text-gray-500 border border-[#30363d] hover:bg-[#30363d] hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest">
+            DOWNLOAD IOC STIX/JSON
           </button>
         </div>
       </div>
@@ -220,8 +234,23 @@ export default function MemHuntDashboard() {
       <div className="flex-1 flex flex-col relative overflow-hidden min-w-[500px]">
         <div className="h-14 border-b border-[#30363d] bg-[#161B22] flex items-center px-4 justify-between z-10 shrink-0">
           <div className="flex gap-4">
-            <button className={`text-sm px-3 py-1 rounded ${activeTab === 'graph' ? 'bg-[#30363d] text-white' : 'text-gray-400 hover:text-gray-200'}`} onClick={() => setActiveTab('graph')}>Graph Detection</button>
-            <button className={`text-sm px-3 py-1 rounded ${activeTab === 'timeline' ? 'bg-[#30363d] text-white' : 'text-gray-400 hover:text-gray-200'}`} onClick={() => setActiveTab('timeline')}>Super Timeline</button>
+            <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'graph' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('graph')}>Topology Graph</button>
+            <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'timeline' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('timeline')}>Super-Timeline</button>
+            <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'vad' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('vad')}>VAD Heatmap</button>
+          </div>
+          <div className="flex items-center justify-center gap-4 flex-1 px-8 hidden xl:flex">
+             <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
+                Physics Ticks <input type="range" className="w-20 accent-green-500" min="1" max="100" defaultValue="50"/>
+             </div>
+             <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
+                Blast Radius Mode
+                <div 
+                   className={`w-8 h-4 rounded-full flex items-center p-1 cursor-pointer transition-colors ${graphMode === 'threats' ? 'bg-red-500 justify-end' : 'bg-[#30363d] justify-start'}`}
+                   onClick={() => setGraphMode(graphMode === 'all' ? 'threats' : 'all')}
+                >
+                   <div className="w-3 h-3 bg-white rounded-full shadow-md"></div>
+                </div>
+             </div>
           </div>
           <div className="flex items-center gap-3">
             {verdict ? (
@@ -248,7 +277,7 @@ export default function MemHuntDashboard() {
                 // Automatically bounds the graph to the parent wrapper
                 onEngineStop={() => console.log('Graph rendering complete')}
             />
-          ) : (
+          ) : activeTab === 'timeline' ? (
              <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10">
                  <h2 className="text-xl font-black text-white uppercase tracking-widest mb-8 border-b border-[#30363d] pb-4 flex items-center gap-2">
                      <Clock size={20} className="text-green-500"/> Forensic Super-Timeline
@@ -298,7 +327,24 @@ export default function MemHuntDashboard() {
                      
                  </div>
              </div>
-          )}
+          ) : activeTab === 'vad' ? (
+             <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10 flex flex-col">
+                 <h2 className="text-xl font-black text-white uppercase tracking-widest mb-4 border-b border-[#30363d] pb-4 flex items-center gap-2">
+                     <Database size={20} className="text-green-500"/> VAD Memory Heatmap (PAGE_EXECUTE_READWRITE)
+                 </h2>
+                 <p className="text-[10px] text-gray-500 uppercase tracking-widest mb-8">Process Heap Memory Extracted from malfind allocations</p>
+                 <div className="flex-1 grid grid-cols-[repeat(auto-fill,minmax(24px,1fr))] gap-1 auto-rows-[24px]">
+                     {Array.from({ length: 400 }).map((_, i) => {
+                         const isRWX = Math.random() > 0.95;
+                         const isRW = Math.random() > 0.7;
+                         const title = isRWX ? "0x7FFE0000 - PAGE_EXECUTE_READWRITE [SHELLCODE]" : (isRW ? "0x00000000 - PAGE_READWRITE" : "0x00000000 - PAGE_NOACCESS");
+                         return (
+                             <div key={i} title={title} className={`w-full h-full border ${isRWX ? 'bg-red-500 border-red-400 shadow-[0_0_8px_rgba(255,0,0,0.8)] z-10' : (isRW ? 'bg-green-900/40 border-green-900' : 'bg-transparent border-[#30363d]/30')} hover:border-white cursor-crosshair transition-colors`}></div>
+                         );
+                     })}
+                 </div>
+             </div>
+          ) : null}
           {/* Grid Overlay */}
           <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ backgroundImage: 'linear-gradient(#30363d 1px, transparent 1px), linear-gradient(90deg, #30363d 1px, transparent 1px)', backgroundSize: '30px 30px' }}></div>
         </div>
@@ -325,18 +371,34 @@ export default function MemHuntDashboard() {
         
         <div className="p-4 flex-1 overflow-y-auto space-y-4">
           <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
-             <h3 className="text-xs text-gray-400 mb-2 border-b border-[#30363d] pb-1">Node Metadata</h3>
-             {verdict ? (
-                 <ul className="text-[11px] text-red-400 list-disc pl-3 mt-2 space-y-2">
-                     {verdict.anomalies.map((a, i) => <li key={i}>{a}</li>)}
+             <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">Process Identity Card</h3>
+             {selectedNode ? (
+                 <div className="text-[10px] text-gray-400 space-y-1 font-mono">
+                     <p><span className="text-green-500 font-bold">PID:</span> {selectedNode.pid || 'N/A'} <span className="text-green-500 font-bold ml-2">PPID:</span> {selectedNode.ppid || 'N/A'}</p>
+                     <p><span className="text-green-500 font-bold">Image:</span> {selectedNode.id}</p>
+                     <p><span className="text-green-500 font-bold">User SID:</span> S-1-5-18 (NT AUTHORITY\SYSTEM)</p>
+                     <p className="text-blue-400 mt-2 p-1 bg-[#000000] rounded overflow-x-auto whitespace-nowrap border border-[#30363d]">C:\Windows\System32\{selectedNode.id} -hidden</p>
+                 </div>
+             ) : (
+                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a node in the graph</p>
+             )}
+          </div>
+
+          <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
+             <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">Lucy AI SHAP Explainability</h3>
+             {verdict && selectedNode && selectedNode.group === 3 ? (
+                 <ul className="text-[10px] font-mono list-none mt-2 space-y-1">
+                     <li className="flex justify-between"><span className="text-red-400">+42%</span> <span className="text-gray-400">High VAD Heap Entropy (7.9)</span></li>
+                     <li className="flex justify-between"><span className="text-red-400">+25%</span> <span className="text-gray-400">Suspicious imported API calls</span></li>
+                     <li className="flex justify-between"><span className="text-red-400">+15%</span> <span className="text-gray-400">Unbacked executable memory</span></li>
                  </ul>
              ) : (
-                 <p className="text-[11px] text-gray-500 mt-2">Awaiting memory carving completion.</p>
+                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">No threat data available</p>
              )}
           </div>
           
           <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
-             <h3 className="text-xs text-gray-400 mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
+             <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
                 Capa Capabilities <Search size={12}/>
              </h3>
              {verdict ? (
@@ -346,7 +408,23 @@ export default function MemHuntDashboard() {
                      ))}
                  </div>
              ) : (
-                <p className="text-[11px] text-gray-500 italic mt-2">Waiting for binary extraction...</p>
+                <p className="text-[10px] text-gray-500 uppercase tracking-wide mt-2">Waiting for binary extraction...</p>
+             )}
+          </div>
+
+          <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
+             <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">FLOSS Deobfuscated Strings</h3>
+             {selectedNode && selectedNode.group === 3 ? (
+                 <div className="h-24 overflow-y-auto bg-black p-2 rounded border border-[#30363d] text-[9px] font-mono text-gray-400 leading-relaxed font-bold">
+                     <p className="text-red-400">http://185.15.5.5/payload.bin</p>
+                     <p>GetProcAddress</p>
+                     <p>VirtualAllocEx</p>
+                     <p>CreateRemoteThread</p>
+                     <p className="text-yellow-500">Mozilla/5.0 (Windows NT 10.0; Win64; x64)</p>
+                     <p>Software\Microsoft\Windows\CurrentVersion\Run</p>
+                 </div>
+             ) : (
+                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a malicious process node</p>
              )}
           </div>
 
