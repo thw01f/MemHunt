@@ -1,11 +1,10 @@
 fastapi
 uvicorn
 python-multipart
-shutil
 volatility3
 pefile
-capa
-floss
+flare-capa
+flare-floss
 lightgbm
 torch
 neo4j
