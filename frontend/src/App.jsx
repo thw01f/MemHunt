@@ -208,52 +208,62 @@ export default function MemHuntDashboard() {
   }
 
   return (
-    <div className="flex flex-col h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
+    <div className="flex h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
       <div className="absolute bottom-2 right-4 text-[10px] font-bold text-green-900 border border-green-900/30 bg-[#000000]/50 px-2 py-1 rounded z-50 pointer-events-none tracking-widest backdrop-blur-sm">
         // CREATED_BY.w01f
       </div>
       
-      {/* TOP NAVIGATION BAR (GitHub Style) */}
-      <div className="h-14 border-b border-[#30363d] bg-[#161B22] flex items-center justify-between px-4 shrink-0 z-20 shadow-sm">
-         <div className="flex items-center gap-4">
-             <div className="flex items-center gap-2 cursor-pointer group">
-                 <div className="bg-[#ffffff] text-black p-1 rounded-sm group-hover:bg-gray-300 transition-colors">
-                     <Cpu size={20} className="font-bold" />
-                 </div>
-                 <h1 className="text-sm font-bold text-white tracking-widest uppercase">MemHunt</h1>
+      {/* SLIM LEFT NAVIGATION BAR (GitHub / IDE Style) */}
+      <div className="w-16 flex flex-col items-center justify-between py-4 border-r border-[#30363d] bg-[#161B22] shrink-0 z-20 shadow-xl">
+         {/* Top Section: Logo & Tools */}
+         <div className="flex flex-col items-center gap-6 w-full">
+             <div className="bg-[#ffffff] text-black p-2 rounded-lg hover:bg-gray-300 transition-colors cursor-pointer shadow-lg">
+                 <Cpu size={24} className="font-bold" />
              </div>
              
-             {/* Search Bar */}
-             <div className="relative ml-4 hidden md:block">
-                <Search size={14} className="absolute left-2 text-gray-400 top-1/2 -translate-y-1/2" />
-                <input type="text" placeholder="Type / to search nodes..." className="w-64 bg-[#0a0a0a] border border-[#30363d] focus:border-blue-500 rounded-md py-1 pl-8 pr-8 text-xs outline-none text-white transition-all"/>
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 border border-gray-600 rounded px-1 text-[9px] bg-[#161B22]">/</div>
-             </div>
+             <div className="w-6 h-px bg-[#30363d] my-1"></div>
              
-             <nav className="hidden lg:flex items-center gap-4 ml-4 text-[11px] font-bold text-gray-300">
-                <button className="hover:text-white transition-colors">Investigations</button>
-                <button className="hover:text-white transition-colors">YARA Rules</button>
-                <button className="hover:text-white transition-colors">Threat Intel</button>
-                <button className="hover:text-white transition-colors">AI Models</button>
-             </nav>
+             <button title="Investigations" className="text-blue-500 bg-[#30363d] p-2.5 rounded-xl shadow-inner relative group transition-all">
+                 <Search size={20}/>
+                 <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-blue-500 rounded-r-md -ml-2.5"></div>
+             </button>
+             
+             <button title="YARA Rules" className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2.5 rounded-xl transition-all">
+                 <Database size={20}/>
+             </button>
+             
+             <button title="Threat Intel" className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2.5 rounded-xl transition-all">
+                 <ShieldAlert size={20}/>
+             </button>
+             
+             <button title="AI Models" className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2.5 rounded-xl transition-all">
+                 <Network size={20}/>
+             </button>
          </div>
          
-         <div className="flex items-center gap-4">
-             <button className="text-gray-400 hover:text-white transition-colors relative"><Bell size={16} /><span className="absolute -top-1 -right-1 w-2 h-2 bg-blue-500 rounded-full"></span></button>
-             <button className="text-gray-400 hover:text-white transition-colors"><Settings size={16} /></button>
-             <div className="h-6 w-px bg-[#30363d] mx-1"></div>
-             <div className="flex items-center gap-2 cursor-pointer hover:bg-[#30363d] py-1 px-2 rounded transition-colors group">
-                 <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border border-gray-500">
-                    <User size={12} className="text-white" />
-                 </div>
-                 <ChevronDown size={14} className="text-gray-400 group-hover:text-white" />
+         {/* Bottom Section: Profile & Settings */}
+         <div className="flex flex-col items-center gap-4 w-full">
+             <button className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2 rounded-lg transition-colors relative group">
+                 <Bell size={20} />
+                 <span className="absolute top-1 right-2 w-2 h-2 bg-blue-500 rounded-full border border-[#161B22]"></span>
+             </button>
+             
+             <button className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2 rounded-lg transition-colors">
+                 <Settings size={20} />
+             </button>
+             
+             <div className="w-6 h-px bg-[#30363d] my-1"></div>
+             
+             <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border-2 border-[#161B22] shadow-[0_0_0_1px_rgba(75,85,99,0.5)] cursor-pointer hover:shadow-[0_0_0_1px_rgba(255,255,255,0.7)] hover:scale-105 transition-all mt-1 relative group">
+                <User size={18} className="text-white drop-shadow-md" />
+                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-[#161B22] rounded-full"></div>
              </div>
          </div>
       </div>
 
       <div className="flex flex-1 overflow-hidden relative">
-      {/* LEFT SIDEBAR: Volatility Extractor Matrix */}
-      <div className="w-80 border-r border-[#30363d] bg-[#161B22] flex flex-col shrink-0">
+      {/* EXTRACTOR MATRIX SIDEBAR */}
+      <div className="w-80 border-r border-[#30363d] bg-[#0D1117] flex flex-col shrink-0">
         <div className="p-4 border-b border-[#30363d]">
           <h2 className="text-sm font-bold text-gray-200 flex items-center gap-2 uppercase tracking-widest">
             <Activity size={16} className="text-blue-500"/> Extractor Matrix
