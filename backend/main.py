@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import shutil
 from pathlib import Path
@@ -25,16 +25,23 @@ async def status():
     return {"status": "MemHunt Backend Online. Lucy Engine standby."}
 
 @app.post("/api/v1/ingest")
-async def ingest_dump(file: UploadFile = File(...)):
+async def ingest_dump(
+    file: UploadFile = File(...),
+    triage: bool = Form(True),
+    network: bool = Form(True),
+    stealth: bool = Form(True)
+):
     safe_name = file.filename.replace(" ", "_")
     target = DUMP_DIR / safe_name
     try:
         with open(target, "wb+") as buffer:
             shutil.copyfileobj(file.file, buffer)
             
+        settings = {"triage": triage, "network": network, "stealth": stealth}
+            
         # Trigger Celery asynchronous task
         target_path_str = str(target.absolute())
-        task = process_memory_dump.delay(target_path_str)
+        task = process_memory_dump.delay(target_path_str, settings)
         
         return {
             "status": "success", 

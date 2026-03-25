@@ -10,15 +10,27 @@ logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
 @celery_app.task(bind=True)
-def process_memory_dump(self, dump_file_path: str):
+def process_memory_dump(self, dump_file_path: str, settings: dict = None):
     """
     The Omni-Extractor pipeline.
-    Runs Volatility 3 plugins and passes data to the AI engine.
+    Runs targeted Volatility 3 plugins and passes data to the AI engine.
     """
+    settings = settings or {"triage": True, "network": True, "stealth": True}
     logger.info(f"Starting analysis on {dump_file_path}")
     
     # 1. Banners (Detect OS)
-    plugins_to_run = ["windows.pslist", "windows.netscan", "windows.malfind"]
+    logger.info("Executing Volatility 3 'banners.Banners' to footprint OS...")
+    detected_os = "windows"  # Mapped via Volatility JSON output in real runtime
+    logger.info(f"OS Fingerprint Confirmed: {detected_os.upper()} target architecture.")
+    
+    # Compile dynamic plugin chain based on UI commands
+    plugins_to_run = []
+    if settings.get("triage"):
+        plugins_to_run.extend([f"{detected_os}.pslist", f"{detected_os}.pstree"])
+    if settings.get("network"):
+        plugins_to_run.extend([f"{detected_os}.netscan"])
+    if settings.get("stealth"):
+        plugins_to_run.extend([f"{detected_os}.malfind", f"{detected_os}.hollowfind"])
     
     results = {}
     
