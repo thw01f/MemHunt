@@ -215,41 +215,21 @@ export default function MemHuntDashboard() {
         // CREATED_BY.w01f
       </div>
       
-      {/* TOP NAVIGATION BAR (GitHub Style with Hamburger) */}
+      {/* TOP NAVIGATION BAR */}
       <div className="h-14 border-b border-[#30363d] bg-[#161B22] flex items-center justify-between px-4 shrink-0 z-30 shadow-sm relative">
-         <div className="flex items-center gap-4">
-             <button onClick={() => setIsMenuOpen(!isMenuOpen)} className={`text-gray-400 hover:text-white transition-colors p-1 rounded-md ${isMenuOpen ? 'bg-[#30363d]' : ''}`}>
+         <div className="flex items-center gap-3">
+             <button onClick={() => setIsMenuOpen(!isMenuOpen)} className={`text-gray-400 hover:text-white transition-colors p-1.5 rounded-md ${isMenuOpen ? 'bg-[#30363d]' : ''}`}>
                  <Menu size={20} />
              </button>
-             
-             <div className="flex items-center gap-2 cursor-pointer group ml-2">
-                  <Cpu size={20} className="font-bold text-blue-500" />
-                 <h1 className="text-sm font-bold text-white tracking-widest uppercase">MemHunt</h1>
-             </div>
-             
-             {/* Search Bar */}
-             <div className="relative ml-4 hidden lg:block">
-                <Search size={14} className="absolute left-2 text-gray-400 top-1/2 -translate-y-1/2" />
-                <input type="text" placeholder="Type / to search nodes..." className="w-64 bg-[#0a0a0a] border border-[#30363d] focus:border-blue-500 rounded-md py-1 pl-8 pr-8 text-xs outline-none text-white transition-all"/>
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 border border-gray-600 rounded px-1 text-[9px] bg-[#161B22]">/</div>
-             </div>
-             
-             <nav className="hidden xl:flex items-center gap-4 ml-4 text-[11px] font-bold text-gray-300 uppercase tracking-widest">
-                <button className="hover:text-white transition-colors">Investigations</button>
-                <button className="hover:text-white transition-colors">YARA Rules</button>
-                <button className="hover:text-white transition-colors">Threat Intel</button>
-             </nav>
+             <Cpu size={18} className="text-blue-500" />
+             <span className="text-sm font-bold text-white tracking-widest uppercase">MemHunt</span>
          </div>
          
-         <div className="flex items-center gap-4">
-             <button className="text-gray-400 hover:text-white transition-colors relative"><Bell size={16} /><span className="absolute -top-1 -right-1 w-2 h-2 bg-blue-500 rounded-full"></span></button>
-             <div className="h-6 w-px bg-[#30363d] mx-1"></div>
-             <div className="flex items-center gap-2 cursor-pointer hover:bg-[#30363d] py-1 px-2 rounded transition-colors group">
-                 <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border border-gray-500">
-                    <User size={12} className="text-white" />
-                 </div>
-                 <ChevronDown size={14} className="text-gray-400 group-hover:text-white" />
+         <div className="flex items-center gap-2 cursor-pointer hover:bg-[#30363d] py-1 px-2 rounded transition-colors">
+             <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border border-gray-500">
+                <User size={13} className="text-white" />
              </div>
+             <ChevronDown size={13} className="text-gray-400" />
          </div>
       </div>
 
