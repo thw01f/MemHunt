@@ -1,9 +1,0 @@
-fastapi
-uvicorn
-torch
-torch_geometric
-networkx
-numpy
-python-multipart
-neo4j
-
