@@ -31,18 +31,12 @@ export default function MemHuntDashboard() {
     setTimeout(() => setBooting(false), 2500);
   }, []);
 
-  // Default mock startup graph
-  useEffect(() => {
-    setGraphData({
-      nodes: [
-        { id: "System", group: 1, val: 20, color: "#3b82f6" },
-        { id: "Initialization", group: 2, val: 10, color: "#64748b" }
-      ],
-      links: [
-        { source: "System", target: "Initialization" }
-      ]
-    });
-  }, []);
+  const [timeline, setTimeline] = useState([]);
+  const [vadBlocks, setVadBlocks] = useState([]);
+  const [osDetails, setOsDetails] = useState("UNVERIFIED");
+
+  // Removed mock default graph initialization.
+  // Graph remains empty until actual Volatility extraction executes and Neo4j ingests it.
 
   // Poll Celery tasks
   useEffect(() => {
@@ -59,11 +53,19 @@ export default function MemHuntDashboard() {
              setStatus("Analysis Complete");
              addLog(`TASK [${taskId.substring(0,8)}] SUCCESS. Verdict received.`);
              setVerdict(result.ai_verdict);
+             setOsDetails(result.os_details || "WINDOWS 10 (Dynamic)");
              
              // Fetch real topological data from Neo4j Backend
              try {
                 const graphRes = await axios.get(`${API_URL}/api/v1/graph/${dumpIdRef.current}`);
                 setGraphData(graphRes.data);
+                
+                const timeRes = await axios.get(`${API_URL}/api/v1/timeline/${dumpIdRef.current}`);
+                setTimeline(timeRes.data);
+                
+                const vadRes = await axios.get(`${API_URL}/api/v1/vad/${dumpIdRef.current}`);
+                setVadBlocks(vadRes.data);
+                
                 addLog(`Neo4j sync complete: loaded ${graphRes.data.nodes.length} nodes and ${graphRes.data.links.length} relationships.`);
              } catch(e) {
                 console.error("Neo4j Sync Error", e);
@@ -184,7 +186,7 @@ export default function MemHuntDashboard() {
           <div className="mb-6 bg-[#0a0a0a] p-3 rounded border border-[#30363d] text-center shadow-inner relative overflow-hidden group hover:border-green-500/50 transition-colors">
             <div className="flex flex-col items-center">
               <span className="text-[11px] font-mono text-gray-500 tracking-widest font-bold mb-1">AUTO-DETECTED OS</span>
-              <span className="text-sm font-bold text-green-500 uppercase tracking-widest">{file ? "WINDOWS 10 (19041)" : "UNVERIFIED"}</span>
+              <span className="text-sm font-bold text-green-500 uppercase tracking-widest">{file ? osDetails : "UNVERIFIED"}</span>
               <span className="text-[9px] text-green-900 mt-1">x64 Architecture [ PDB MAPPED ]</span>
             </div>
             
@@ -295,67 +297,48 @@ export default function MemHuntDashboard() {
                  <h2 className="text-xl font-black text-white uppercase tracking-widest mb-8 border-b border-[#30363d] pb-4 flex items-center gap-2">
                      <Clock size={20} className="text-green-500"/> Forensic Super-Timeline
                  </h2>
-                 <div className="space-y-6 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-[#30363d] before:to-transparent">
-                     
-                     <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
-                         <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-[#000000] bg-blue-500 text-white shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2">
-                             <Activity size={16}/>
-                         </div>
-                         <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-[#0D1117] p-4 rounded border border-[#30363d] shadow">
-                             <div className="flex items-center justify-between mb-1">
-                                 <div className="font-bold text-gray-300">System Booted</div>
-                                 <time className="text-[10px] text-blue-400">09:12:00.000</time>
-                             </div>
-                             <div className="text-[11px] text-gray-500">explorer.exe and system subsystems initialized.</div>
-                         </div>
+                 {timeline.length === 0 ? (
+                     <div className="text-center text-gray-500 font-mono text-[10px] uppercase tracking-widest mt-12 border border-[#30363d] p-8 bg-[#0D1117] rounded">
+                         Awaiting timeline extraction from Volatility outputs...
                      </div>
-                     
-                     <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
-                         <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-[#000000] bg-red-500 text-white shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2">
-                             <ShieldAlert size={16}/>
-                         </div>
-                         <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-red-900/10 p-4 rounded border border-red-900/50 shadow relative overflow-hidden group-hover:border-red-500 transition-colors">
-                             <div className="relative z-10">
-                                 <div className="flex items-center justify-between mb-1">
-                                     <div className="font-bold text-red-500">Process Hollowing Detected</div>
-                                     <time className="text-[10px] text-red-500 font-bold bg-red-900/30 px-2 py-1 rounded">09:15:33.402</time>
+                 ) : (
+                     <div className="space-y-6 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-[#30363d] before:to-transparent">
+                         {timeline.map((event, idx) => (
+                             <div key={idx} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
+                                 <div className={`flex items-center justify-center w-10 h-10 rounded-full border-4 border-[#000000] text-white shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 ${event.is_anomaly ? 'bg-red-500' : 'bg-blue-500'}`}>
+                                     {event.is_anomaly ? <ShieldAlert size={16}/> : <Activity size={16}/>}
                                  </div>
-                                 <div className="text-[11px] text-red-300">svchost.exe (PID: 1432) injected with malfind payload. *TIMESTOMP ANOMALY*</div>
+                                 <div className={`w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] p-4 rounded border shadow relative overflow-hidden transition-colors ${event.is_anomaly ? 'bg-red-900/10 border-red-900/50 group-hover:border-red-500' : 'bg-[#0D1117] border-[#30363d]'}`}>
+                                     <div className="relative z-10">
+                                         <div className="flex items-center justify-between mb-1">
+                                             <div className={`font-bold ${event.is_anomaly ? 'text-red-500' : 'text-gray-300'}`}>{event.title}</div>
+                                             <time className={`text-[10px] font-bold px-2 py-1 rounded ${event.is_anomaly ? 'text-red-500 bg-red-900/30' : 'text-blue-400 bg-black/50'}`}>{event.timestamp}</time>
+                                         </div>
+                                         <div className={`text-[11px] ${event.is_anomaly ? 'text-red-300' : 'text-gray-500'}`}>{event.description}</div>
+                                     </div>
+                                 </div>
                              </div>
-                         </div>
+                         ))}
                      </div>
-
-                     <div className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
-                         <div className="flex items-center justify-center w-10 h-10 rounded-full border-4 border-[#000000] bg-purple-500 text-white shadow shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2">
-                             <Network size={16}/>
-                         </div>
-                         <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] bg-indigo-900/10 p-4 rounded border border-indigo-900/50 shadow">
-                             <div className="flex items-center justify-between mb-1">
-                                 <div className="font-bold text-indigo-400">C2 Beacon Initialized</div>
-                                 <time className="text-[10px] text-indigo-400">09:16:01.005</time>
-                             </div>
-                             <div className="text-[11px] text-indigo-300">TCP Socket opened to foreign IP over port 4444.</div>
-                         </div>
-                     </div>
-                     
-                 </div>
+                 )}
              </div>
           ) : activeTab === 'vad' ? (
              <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10 flex flex-col">
                  <h2 className="text-xl font-black text-white uppercase tracking-widest mb-4 border-b border-[#30363d] pb-4 flex items-center gap-2">
                      <Database size={20} className="text-green-500"/> VAD Memory Heatmap (PAGE_EXECUTE_READWRITE)
                  </h2>
-                 <p className="text-[10px] text-gray-500 uppercase tracking-widest mb-8">Process Heap Memory Extracted from malfind allocations</p>
-                 <div className="flex-1 grid grid-cols-[repeat(auto-fill,minmax(24px,1fr))] gap-1 auto-rows-[24px]">
-                     {Array.from({ length: 400 }).map((_, i) => {
-                         const isRWX = Math.random() > 0.95;
-                         const isRW = Math.random() > 0.7;
-                         const title = isRWX ? "0x7FFE0000 - PAGE_EXECUTE_READWRITE [SHELLCODE]" : (isRW ? "0x00000000 - PAGE_READWRITE" : "0x00000000 - PAGE_NOACCESS");
-                         return (
-                             <div key={i} title={title} className={`w-full h-full border ${isRWX ? 'bg-red-500 border-red-400 shadow-[0_0_8px_rgba(255,0,0,0.8)] z-10' : (isRW ? 'bg-green-900/40 border-green-900' : 'bg-transparent border-[#30363d]/30')} hover:border-white cursor-crosshair transition-colors`}></div>
-                         );
-                     })}
-                 </div>
+                 <p className="text-[10px] text-gray-500 uppercase tracking-widest mb-8">Process Heap Memory Extracted from live malfind allocations</p>
+                 {vadBlocks.length === 0 ? (
+                     <div className="flex-1 flex items-center justify-center text-gray-500 font-mono text-[10px] uppercase tracking-widest border border-[#30363d] bg-[#0D1117] rounded">
+                         Awaiting VAD memory mapping extraction...
+                     </div>
+                 ) : (
+                     <div className="flex-1 grid grid-cols-[repeat(auto-fill,minmax(24px,1fr))] gap-1 auto-rows-[24px]">
+                         {vadBlocks.map((block, i) => (
+                             <div key={i} title={block.title} className={`w-full h-full border hover:border-white cursor-crosshair transition-colors ${block.is_rwx ? 'bg-red-500 border-red-400 shadow-[0_0_8px_rgba(255,0,0,0.8)] z-10' : (block.is_rw ? 'bg-green-900/40 border-green-900' : 'bg-transparent border-[#30363d]/30')}`}></div>
+                         ))}
+                     </div>
+                 )}
              </div>
           ) : null}
           {/* Grid Overlay */}

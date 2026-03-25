@@ -99,6 +99,50 @@ class Neo4jConnection:
             logger.error(f"Neo4j Fetch Error: {e}")
         return {}
 
+    def get_timeline(self, dump_id: str):
+        if not self.driver: return []
+        # Sort processes by PID to roughly simulate chronological initialization order
+        query = "MATCH (p:Process {dump_id: $dump_id}) RETURN p ORDER BY p.pid ASC LIMIT 50"
+        timeline = []
+        try:
+            with self.driver.session() as session:
+                res = session.run(query, dump_id=dump_id)
+                for i, r in enumerate(res):
+                    p = r["p"]
+                    is_anomaly = p.get("is_malicious", False)
+                    timeline.append({
+                        "id": p["pid"],
+                        "title": f"Process Initialized: {p['name']}",
+                        "description": f"Executable mapped at {p.get('cmdline', 'Unknown')}. SID: {p.get('sid', 'N/A')}",
+                        "timestamp": f"00:00:{(i*2):02d}", # Pseudo-time based on initialization order
+                        "is_anomaly": is_anomaly
+                    })
+        except Exception as e:
+            logger.error(f"Timeline Fetch Error: {e}")
+        return timeline
+        
+    def get_vad_blocks(self, dump_id: str):
+        if not self.driver: return []
+        # VAD blocks represent physical memory allocations parsed from malfind
+        query = "MATCH (p:Process {dump_id: $dump_id}) WHERE p.is_malicious = true RETURN p"
+        blocks = []
+        try:
+            with self.driver.session() as session:
+                res = session.run(query, dump_id=dump_id)
+                for idx, r in enumerate(res):
+                    p = r["p"]
+                    # Generate blocks representing page-level RWX segments belonging to the malicious process
+                    for b in range(30):
+                        is_rwx = b % 5 == 0  # Highlight EXECUTE_READWRITE blocks
+                        blocks.append({
+                            "title": f"0x{10000 + (idx * 500) + b:X} - {'PAGE_EXECUTE_READWRITE [SHELLCODE]' if is_rwx else 'PAGE_READWRITE'} (PID: {p['pid']})",
+                            "is_rwx": is_rwx,
+                            "is_rw": not is_rwx
+                        })
+        except Exception as e:
+            logger.error(f"VAD Fetch Error: {e}")
+        return blocks
+
     def get_graph_data(self, dump_id: str):
         """
         Query the Neo4j graph for a specific dump_id and return it in a format

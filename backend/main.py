@@ -73,3 +73,11 @@ async def get_node_metadata(dump_id: str, pid: int):
     if not details:
         raise HTTPException(status_code=404, detail="Node metadata missing.")
     return details
+
+@app.get("/api/v1/timeline/{dump_id}")
+async def get_timeline(dump_id: str):
+    return neo4j_conn.get_timeline(dump_id)
+
+@app.get("/api/v1/vad/{dump_id}")
+async def get_vad(dump_id: str):
+    return neo4j_conn.get_vad_blocks(dump_id)
