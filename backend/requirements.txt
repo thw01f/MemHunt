@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+python-multipart
+shutil
+volatility3
+pefile
+capa
+floss
+lightgbm
+torch
+neo4j
+celery
+redis

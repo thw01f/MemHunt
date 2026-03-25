@@ -1,0 +1,11 @@
+# MemHunt Master .gitignore
+memory_dumps/
+neo4j_data/
+symbols/
+ai_models/weights/*.pth
+ai_models/weights/*.bin
+ai_models/weights/*.txt
+backend/__pycache__/
+frontend/node_modules/
+frontend/dist/
+.env
