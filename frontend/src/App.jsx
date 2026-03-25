@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Terminal, Activity, Network, ShieldAlert, Cpu, Database, Search, Play, Upload, Clock, Archive, X, Bell, Settings, User, Command, ChevronDown } from 'lucide-react';
+import { Terminal, Activity, Network, ShieldAlert, Cpu, Database, Search, Play, Upload, Clock, Archive, X, Bell, Settings, User, Command, ChevronDown, Menu, Folder } from 'lucide-react';
 import ForceGraph2D from 'react-force-graph-2d';
 import axios from 'axios';
 
@@ -36,6 +36,8 @@ export default function MemHuntDashboard() {
   const [osDetails, setOsDetails] = useState("UNVERIFIED");
   const [showCasesModal, setShowCasesModal] = useState(false);
   const [cases, setCases] = useState([]);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [workspaceDir, setWorkspaceDir] = useState("./cases");
 
   // Removed mock default graph initialization.
   // Graph remains empty until actual Volatility extraction executes and Neo4j ingests it.
@@ -208,59 +210,84 @@ export default function MemHuntDashboard() {
   }
 
   return (
-    <div className="flex h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
+    <div className="flex flex-col h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
       <div className="absolute bottom-2 right-4 text-[10px] font-bold text-green-900 border border-green-900/30 bg-[#000000]/50 px-2 py-1 rounded z-50 pointer-events-none tracking-widest backdrop-blur-sm">
         // CREATED_BY.w01f
       </div>
       
-      {/* SLIM LEFT NAVIGATION BAR (GitHub / IDE Style) */}
-      <div className="w-16 flex flex-col items-center justify-between py-4 border-r border-[#30363d] bg-[#161B22] shrink-0 z-20 shadow-xl">
-         {/* Top Section: Logo & Tools */}
-         <div className="flex flex-col items-center gap-6 w-full">
-             <div className="bg-[#ffffff] text-black p-2 rounded-lg hover:bg-gray-300 transition-colors cursor-pointer shadow-lg">
-                 <Cpu size={24} className="font-bold" />
+      {/* TOP NAVIGATION BAR (GitHub Style with Hamburger) */}
+      <div className="h-14 border-b border-[#30363d] bg-[#161B22] flex items-center justify-between px-4 shrink-0 z-30 shadow-sm relative">
+         <div className="flex items-center gap-4">
+             <button onClick={() => setIsMenuOpen(!isMenuOpen)} className={`text-gray-400 hover:text-white transition-colors p-1 rounded-md ${isMenuOpen ? 'bg-[#30363d]' : ''}`}>
+                 <Menu size={20} />
+             </button>
+             
+             <div className="flex items-center gap-2 cursor-pointer group ml-2">
+                  <Cpu size={20} className="font-bold text-blue-500" />
+                 <h1 className="text-sm font-bold text-white tracking-widest uppercase">MemHunt</h1>
              </div>
              
-             <div className="w-6 h-px bg-[#30363d] my-1"></div>
+             {/* Search Bar */}
+             <div className="relative ml-4 hidden lg:block">
+                <Search size={14} className="absolute left-2 text-gray-400 top-1/2 -translate-y-1/2" />
+                <input type="text" placeholder="Type / to search nodes..." className="w-64 bg-[#0a0a0a] border border-[#30363d] focus:border-blue-500 rounded-md py-1 pl-8 pr-8 text-xs outline-none text-white transition-all"/>
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 border border-gray-600 rounded px-1 text-[9px] bg-[#161B22]">/</div>
+             </div>
              
-             <button title="Investigations" className="text-blue-500 bg-[#30363d] p-2.5 rounded-xl shadow-inner relative group transition-all">
-                 <Search size={20}/>
-                 <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-blue-500 rounded-r-md -ml-2.5"></div>
-             </button>
-             
-             <button title="YARA Rules" className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2.5 rounded-xl transition-all">
-                 <Database size={20}/>
-             </button>
-             
-             <button title="Threat Intel" className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2.5 rounded-xl transition-all">
-                 <ShieldAlert size={20}/>
-             </button>
-             
-             <button title="AI Models" className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2.5 rounded-xl transition-all">
-                 <Network size={20}/>
-             </button>
+             <nav className="hidden xl:flex items-center gap-4 ml-4 text-[11px] font-bold text-gray-300 uppercase tracking-widest">
+                <button className="hover:text-white transition-colors">Investigations</button>
+                <button className="hover:text-white transition-colors">YARA Rules</button>
+                <button className="hover:text-white transition-colors">Threat Intel</button>
+             </nav>
          </div>
          
-         {/* Bottom Section: Profile & Settings */}
-         <div className="flex flex-col items-center gap-4 w-full">
-             <button className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2 rounded-lg transition-colors relative group">
-                 <Bell size={20} />
-                 <span className="absolute top-1 right-2 w-2 h-2 bg-blue-500 rounded-full border border-[#161B22]"></span>
-             </button>
-             
-             <button className="text-gray-400 hover:text-white hover:bg-[#30363d] p-2 rounded-lg transition-colors">
-                 <Settings size={20} />
-             </button>
-             
-             <div className="w-6 h-px bg-[#30363d] my-1"></div>
-             
-             <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border-2 border-[#161B22] shadow-[0_0_0_1px_rgba(75,85,99,0.5)] cursor-pointer hover:shadow-[0_0_0_1px_rgba(255,255,255,0.7)] hover:scale-105 transition-all mt-1 relative group">
-                <User size={18} className="text-white drop-shadow-md" />
-                <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-[#161B22] rounded-full"></div>
+         <div className="flex items-center gap-4">
+             <button className="text-gray-400 hover:text-white transition-colors relative"><Bell size={16} /><span className="absolute -top-1 -right-1 w-2 h-2 bg-blue-500 rounded-full"></span></button>
+             <div className="h-6 w-px bg-[#30363d] mx-1"></div>
+             <div className="flex items-center gap-2 cursor-pointer hover:bg-[#30363d] py-1 px-2 rounded transition-colors group">
+                 <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border border-gray-500">
+                    <User size={12} className="text-white" />
+                 </div>
+                 <ChevronDown size={14} className="text-gray-400 group-hover:text-white" />
              </div>
          </div>
       </div>
 
+      {/* Hamburger Sliding Drawer */}
+      {isMenuOpen && (
+          <div className="absolute top-14 left-0 w-80 bottom-0 bg-[#0D1117] border-r border-[#30363d] shadow-2xl z-50 flex flex-col transition-transform overflow-y-auto">
+             <div className="p-4 border-b border-[#30363d]">
+                 <h2 className="text-sm font-bold text-white flex items-center gap-2"><Settings size={16} className="text-blue-500"/> Global Variables</h2>
+             </div>
+             <div className="p-4 space-y-6">
+                 <div>
+                     <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1 block">Workspace Directory Path</label>
+                     <p className="text-[10px] text-gray-500 mb-2 leading-relaxed">Configure the host mount point where physical JSON case backups are natively serialized.</p>
+                     <div className="flex items-center gap-2">
+                         <input type="text" value={workspaceDir} onChange={(e) => setWorkspaceDir(e.target.value)} className="w-full bg-[#000000] border border-[#30363d] focus:border-blue-500 text-green-400 text-[10px] uppercase font-bold tracking-wider p-2 rounded outline-none" />
+                         <button className="bg-[#30363d] hover:bg-gray-600 text-white p-2 border border-gray-600 rounded transition-colors"><Folder size={14} /></button>
+                     </div>
+                 </div>
+                 
+                 <div className="border-t border-[#30363d] pt-4">
+                     <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">AI Inference Framework</label>
+                     <p className="text-[10px] text-gray-500 mb-3 leading-relaxed">Toggle backend sub-engines running inside Celery Worker execution nodes.</p>
+                     <div className="space-y-3 mt-2 bg-[#000000] p-3 rounded border border-[#30363d]">
+                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> LightGBM Tabular Core</label>
+                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> MalConv Convolution Byte Analysis</label>
+                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> GraphSAGE Relational Emulation</label>
+                     </div>
+                 </div>
+                 
+                 <div className="border-t border-[#30363d] pt-4">
+                     <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">System Controls</label>
+                     <button className="w-full bg-red-900/30 text-red-500 hover:bg-red-900 border border-red-900/50 p-2 rounded text-[10px] uppercase tracking-widest font-bold transition-colors">Wipe Graph Database</button>
+                 </div>
+             </div>
+          </div>
+      )}
+
+      {/* Main app block */}
       <div className="flex flex-1 overflow-hidden relative">
       {/* EXTRACTOR MATRIX SIDEBAR */}
       <div className="w-80 border-r border-[#30363d] bg-[#0D1117] flex flex-col shrink-0">
