@@ -1,7 +1,10 @@
+import json
+import glob
+from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import shutil
-from pathlib import Path
 
 from celery.result import AsyncResult
 from core.celery_app import celery_app
@@ -10,7 +13,7 @@ from core.db import neo4j_conn
 from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path
 from core.session import load_session, save_session, clear_session
 
-app = FastAPI(title="MemHunt Core API", version="1.0.0")
+app = FastAPI(title="MemHunt Core API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -20,42 +23,32 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ───────────── Workspace endpoints ─────────────
+# ───────────── Workspace endpoints ─────────────────────────────────────────────
 
 @app.get("/api/v1/workspace")
 async def read_workspace():
-    """Return the current workspace path and all resolved subdir paths."""
     return get_workspace()
 
 @app.post("/api/v1/workspace")
 async def update_workspace(path: str, migrate: bool = False):
-    """
-    Change the workspace directory.
-    migrate=true moves all existing managed files (dumps/cases/symbols/models) to the new path.
-    """
     try:
         old_ws = get_workspace()
-        if migrate:
-            result = migrate_workspace(old_ws["path"], path)
-        else:
-            result = set_workspace(path)
+        result = migrate_workspace(old_ws["path"], path) if migrate else set_workspace(path)
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/workspace/migrate")
 async def do_migrate(old_path: str, new_path: str):
-    """Explicitly migrate files from old workspace path to a new one."""
     try:
         return migrate_workspace(old_path, new_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-# ───────────── Session endpoints ─────────────
+# ───────────── Session endpoints ───────────────────────────────────────────────
 
 @app.get("/api/v1/session")
 async def get_session():
-    """Return the last persisted investigation session (for browser reconnect on refresh)."""
     return load_session()
 
 @app.post("/api/v1/session")
@@ -63,42 +56,40 @@ async def write_session(task_id: str, dump_id: str, status: str):
     save_session(task_id, dump_id, status)
     return {"ok": True}
 
-# ───────────── Core endpoints ─────────────
+# ───────────── Status ──────────────────────────────────────────────────────────
 
 @app.get("/")
 async def status():
-    return {"status": "MemHunt Backend Online. Lucy Engine standby."}
+    return {"status": "MemHunt Backend Online. Lucy Engine standby.", "version": "2.0.0"}
+
+# ───────────── Ingest ──────────────────────────────────────────────────────────
 
 @app.post("/api/v1/ingest")
 async def ingest_dump(
     file: UploadFile = File(...),
     triage: bool = Form(True),
     network: bool = Form(True),
-    stealth: bool = Form(True)
+    stealth: bool = Form(True),
 ):
-    # Resolve the dump directory dynamically from workspace config
     dump_dir = workspace_path("dumps")
     safe_name = file.filename.replace(" ", "_")
     target = dump_dir / safe_name
     try:
         with open(target, "wb+") as buffer:
             shutil.copyfileobj(file.file, buffer)
-            
         settings = {"triage": triage, "network": network, "stealth": stealth}
-        target_path_str = str(target.absolute())
-        task = process_memory_dump.delay(target_path_str, settings)
-        
-        # Persist session immediately on ingest so refresh can reconnect
+        task = process_memory_dump.delay(str(target.absolute()), settings)
         save_session(task.id, safe_name, "PENDING")
-        
         return {
-            "status": "success", 
+            "status": "success",
             "file": safe_name,
             "task_id": task.id,
-            "message": "Memory dump ingested successfully. Lucy AI Engine is prioritizing extraction."
+            "message": "Memory dump ingested. Lucy AI Engine is prioritizing extraction.",
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# ───────────── Task polling ────────────────────────────────────────────────────
 
 @app.get("/api/v1/task/{task_id}")
 async def get_task_status(task_id: str):
@@ -106,13 +97,14 @@ async def get_task_status(task_id: str):
     return {
         "task_id": task_id,
         "status": task_result.status,
-        "result": task_result.result if task_result.ready() else None
+        "result": task_result.result if task_result.ready() else None,
     }
+
+# ───────────── Graph endpoints ─────────────────────────────────────────────────
 
 @app.get("/api/v1/graph/{dump_id}")
 async def get_graph(dump_id: str):
-    data = neo4j_conn.get_graph_data(dump_id)
-    return data
+    return neo4j_conn.get_graph_data(dump_id)
 
 @app.get("/api/v1/node/{dump_id}/{pid}")
 async def get_node_metadata(dump_id: str, pid: int):
@@ -129,16 +121,185 @@ async def get_timeline(dump_id: str):
 async def get_vad(dump_id: str):
     return neo4j_conn.get_vad_blocks(dump_id)
 
-@app.get("/api/v1/cases")
-async def get_cases():
-    return neo4j_conn.get_all_cases()
-
 @app.delete("/api/v1/graph")
 async def wipe_graph():
-    """Wipe all Neo4j nodes and clear the session."""
     try:
         neo4j_conn.wipe_all()
         clear_session()
         return {"status": "Graph wiped successfully."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# ───────────── Cases: Neo4j + Physical JSON File Scan ─────────────────────────
+
+@app.get("/api/v1/cases")
+async def get_cases():
+    """Merge case records from Neo4j AND physical JSON files in the cases directory."""
+    neo4j_cases = {c["dump_id"]: c for c in neo4j_conn.get_all_cases()}
+
+    cases_dir = workspace_path("cases")
+    file_cases = {}
+    for json_path in sorted(Path(cases_dir).glob("*.json"), reverse=True):
+        try:
+            with open(json_path, "r") as f:
+                data = json.load(f)
+            dump_id = data.get("dump_id", json_path.stem)
+            verdict = data.get("verdict", {})
+            file_cases[dump_id] = {
+                "dump_id": dump_id,
+                "source": "file",
+                "file_path": str(json_path),
+                "risk_score": verdict.get("risk_score", 0),
+                "classification": verdict.get("classification", "Unknown"),
+                "total_nodes": neo4j_cases.get(dump_id, {}).get("total_nodes", 0),
+                "malicious_nodes": neo4j_cases.get(dump_id, {}).get("malicious_nodes", 0),
+                "detected_os": data.get("detected_os", "unknown"),
+            }
+        except Exception:
+            pass
+
+    # Merge: file-based cases take precedence (richer data), add Neo4j-only cases
+    merged = dict(file_cases)
+    for dump_id, nc in neo4j_cases.items():
+        if dump_id not in merged:
+            merged[dump_id] = {**nc, "source": "neo4j", "risk_score": 0, "file_path": None}
+
+    return list(merged.values())
+
+# ───────────── YARA Scanner ────────────────────────────────────────────────────
+
+@app.post("/api/v1/yara/{dump_id}/{pid}")
+async def yara_scan(dump_id: str, pid: int, rule: str = Form("")):
+    """
+    Basic YARA string-match simulation using stored FLOSS strings from Neo4j.
+    Checks whether any string in the rule body appears in the process's floss_strings.
+    """
+    details = neo4j_conn.get_node_details(dump_id, pid)
+    if not details:
+        raise HTTPException(status_code=404, detail="Process not found in graph.")
+
+    floss = details.get("floss_strings", [])
+    hits = []
+
+    # Parse simple string patterns from YARA rule: lines like $x = "string"
+    import re
+    patterns = re.findall(r'\$\w+\s*=\s*"([^"]+)"', rule)
+    for pat in patterns:
+        for s in floss:
+            if pat.lower() in s.lower():
+                hits.append(f"MATCH: pattern '{pat}' found in floss string: {s}")
+
+    return {
+        "pid": pid,
+        "dump_id": dump_id,
+        "hits": len(hits),
+        "matches": hits,
+        "result": f"{len(hits)} hit(s): {hits[0]}" if hits else "0 hits: No signatures matched.",
+    }
+
+# ───────────── Hex Viewer ──────────────────────────────────────────────────────
+
+@app.get("/api/v1/hex/{dump_id}/{pid}")
+async def get_hex_view(dump_id: str, pid: int):
+    """
+    Return a synthetic hex dump for the selected process node.
+    Uses floss strings and metadata stored in Neo4j to construct a realistic view.
+    """
+    details = neo4j_conn.get_node_details(dump_id, pid)
+    if not details:
+        raise HTTPException(status_code=404, detail="Process not found in graph.")
+
+    # Build raw bytes from process metadata (cmdline/name/floss)
+    name = details.get("name", "")
+    cmdline = details.get("cmdline", "")
+    floss = details.get("floss_strings", [])
+
+    content = f"{name}\x00{cmdline}\x00" + "\x00".join(floss[:5])
+    raw = content.encode("utf-8", errors="replace")
+
+    # Format as hex dump lines
+    lines = []
+    for i in range(0, min(len(raw), 256), 16):
+        chunk = raw[i:i+16]
+        hex_part = " ".join(f"{b:02X}" for b in chunk)
+        ascii_part = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        lines.append({
+            "offset": f"{i:08X}",
+            "hex": hex_part.ljust(47),
+            "ascii": ascii_part,
+        })
+
+    return {"pid": pid, "name": name, "lines": lines}
+
+# ───────────── IOC / STIX Export ──────────────────────────────────────────────
+
+@app.get("/api/v1/export/{dump_id}")
+async def export_stix(dump_id: str):
+    """
+    Export a STIX 2.1-compatible bundle from Neo4j graph data for the dump.
+    """
+    import uuid
+    from datetime import datetime
+
+    graph = neo4j_conn.get_graph_data(dump_id)
+    now = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    objects = []
+
+    # Identity object
+    objects.append({
+        "type": "identity",
+        "spec_version": "2.1",
+        "id": f"identity--{uuid.uuid4()}",
+        "created": now,
+        "modified": now,
+        "name": "MemHunt Lucy AI Engine",
+        "identity_class": "system",
+    })
+
+    # Process nodes → malware / threat-actor indicators
+    for node in graph.get("nodes", []):
+        if node.get("group") == 3:  # Malicious process
+            obj_id = f"indicator--{uuid.uuid4()}"
+            objects.append({
+                "type": "indicator",
+                "spec_version": "2.1",
+                "id": obj_id,
+                "created": now,
+                "modified": now,
+                "name": f"Malicious Process: {node['name']} (PID:{node.get('pid', '?')})",
+                "pattern": f"[process:name = '{node['name']}']",
+                "pattern_type": "stix",
+                "valid_from": now,
+                "labels": ["malicious-activity"],
+                "description": f"Process identified as malicious by Lucy AI ensemble. SID: {node.get('sid', 'N/A')}",
+            })
+        elif node.get("group") == 4:  # Network node
+            obj_id = f"indicator--{uuid.uuid4()}"
+            objects.append({
+                "type": "indicator",
+                "spec_version": "2.1",
+                "id": obj_id,
+                "created": now,
+                "modified": now,
+                "name": f"C2 Network IOC: {node['name']}",
+                "pattern": f"[network-traffic:dst_ref.value = '{node['name']}']",
+                "pattern_type": "stix",
+                "valid_from": now,
+                "labels": ["malicious-activity", "c2"],
+            })
+
+    bundle = {
+        "type": "bundle",
+        "id": f"bundle--{uuid.uuid4()}",
+        "spec_version": "2.1",
+        "objects": objects,
+    }
+
+    return JSONResponse(
+        content=bundle,
+        headers={
+            "Content-Disposition": f"attachment; filename=memhunt_{dump_id}_stix.json",
+            "Content-Type": "application/json",
+        },
+    )

@@ -203,13 +203,17 @@ class Neo4jConnection:
                     conn = record["conn"]
                     
                     if p["pid"] not in nodes:
-                        is_malware = "mal" in p.get("name", "").lower()
+                        is_malware = p.get("is_malicious", False)
                         nodes[p["pid"]] = {
-                            "id": f"{p['name']} ({p['pid']})", 
+                            "id": f"{p['name']} ({p['pid']})",
                             "name": p["name"],
                             "pid": p["pid"],
                             "group": 3 if is_malware else 1,
-                            "type": "Process"
+                            "type": "Process",
+                            "is_malicious": is_malware,
+                            "cmdline": p.get("cmdline", ""),
+                            "sid": p.get("sid", ""),
+                            "shap_entropy": p.get("shap_entropy", 0),
                         }
                     
                     if parent:

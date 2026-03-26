@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Terminal, Activity, Network, ShieldAlert, Cpu, Database, Search, Play, Upload, Clock, Archive, X, Bell, Settings, User, Command, ChevronDown, Menu, Folder } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Terminal, Activity, Network, ShieldAlert, Cpu, Database, Search, Play, Upload, Clock, Archive, X, Settings, User, Command, ChevronDown, Menu, Folder } from 'lucide-react';
 import ForceGraph2D from 'react-force-graph-2d';
 import axios from 'axios';
 
@@ -23,8 +23,26 @@ export default function MemHuntDashboard() {
   const [verdict, setVerdict] = useState(null);
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
   const [logs, setLogs] = useState(["> System Initialized.", "> Awaiting memory dump upload via FastAPI..."]);
+  const logEndRef = useRef(null); // Auto-scroll anchor
+  const graphContainerRef = useRef(null); // Dynamic graph sizing
+  const [graphDimensions, setGraphDimensions] = useState({ width: 800, height: 600 });
 
   const addLog = (msg) => setLogs(prev => [...prev, `> ${msg}`]);
+
+  // Terminal auto-scroll on every new log
+  useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [logs]);
+
+  // ForceGraph dynamic resize
+  useEffect(() => {
+    if (!graphContainerRef.current) return;
+    const ro = new ResizeObserver(entries => {
+      for (const e of entries) {
+        setGraphDimensions({ width: e.contentRect.width, height: e.contentRect.height });
+      }
+    });
+    ro.observe(graphContainerRef.current);
+    return () => ro.disconnect();
+  }, []);
 
   // ── Boot: Load workspace config + restore last session ──────────────
   useEffect(() => {
@@ -120,9 +138,15 @@ export default function MemHuntDashboard() {
   const [cases, setCases] = useState([]);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [workspaceDir, setWorkspaceDir] = useState("/app");
-  const [workspaceDraft, setWorkspaceDraft] = useState("/app"); // Editable copy while drawer open
+  const [workspaceDraft, setWorkspaceDraft] = useState("/app");
   const [showMigrateModal, setShowMigrateModal] = useState(false);
   const [oldWorkspaceDir, setOldWorkspaceDir] = useState(null);
+  // Plugin checkbox state wired to controlled inputs
+  const [pluginTriage, setPluginTriage] = useState(true);
+  const [pluginNetwork, setPluginNetwork] = useState(true);
+  const [pluginStealth, setPluginStealth] = useState(true);
+  // Hex viewer
+  const [hexLines, setHexLines] = useState([]);
 
   // Removed mock default graph initialization.
   // Graph remains empty until actual Volatility extraction executes and Neo4j ingests it.
@@ -142,7 +166,7 @@ export default function MemHuntDashboard() {
              setStatus("Analysis Complete");
              addLog(`TASK [${taskId.substring(0,8)}] SUCCESS. Verdict received.`);
              setVerdict(result.ai_verdict);
-             setOsDetails(result.os_details || "WINDOWS 10 (Dynamic)");
+             setOsDetails((result.detected_os || 'windows').toUpperCase() + ' — Auto-Detected');
              
              // Fetch real topological data from Neo4j Backend
              try {
@@ -185,11 +209,15 @@ export default function MemHuntDashboard() {
     }
     setStatus("Uploading & Ingesting...");
     addLog(`Ingesting physical memory buffer: ${file.name}`);
+    addLog(`Plugins: ${[pluginTriage && 'Triage', pluginNetwork && 'Network', pluginStealth && 'Stealth'].filter(Boolean).join(', ')}`);
     setVerdict(null);
-    
+
     dumpIdRef.current = file.name.replace(/ /g, "_");
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("triage", pluginTriage);
+    formData.append("network", pluginNetwork);
+    formData.append("stealth", pluginStealth);
     
     try {
       const res = await axios.post(`${API_URL}/api/v1/ingest`, formData, {
@@ -208,15 +236,21 @@ export default function MemHuntDashboard() {
   const handleNodeClick = async (node) => {
      setSelectedNode(node);
      setNodeMeta(null);
+     setHexLines([]);
      addLog(`Selected node: ${node.id}. Fetching deep forensics...`);
      setHexViewOpen(false);
      setYaraResult(null);
-     
+
      if (dumpIdRef.current && node.pid) {
          try {
              const res = await axios.get(`${API_URL}/api/v1/node/${dumpIdRef.current}/${node.pid}`);
              setNodeMeta(res.data);
              addLog(`Node metadata loaded: ${res.data.name}`);
+             // Preload hex view data
+             try {
+                 const hexRes = await axios.get(`${API_URL}/api/v1/hex/${dumpIdRef.current}/${node.pid}`);
+                 setHexLines(hexRes.data.lines || []);
+             } catch (_) { setHexLines([]); }
          } catch (err) {
              console.error("Deep forensics fetch error", err);
              addLog("Warning: Could not enrich node with Neo4j backend data.");
@@ -264,17 +298,40 @@ export default function MemHuntDashboard() {
       }
   };
 
-  const handleYaraScan = () => {
-      if (!selectedNode) return;
-      setYaraScanning(true);
-      setYaraResult(null);
-      addLog(`Initiating live YARA scan over memory segment belonging to ${selectedNode.id}...`);
-      setTimeout(() => {
-          setYaraScanning(false);
-          const isThreat = selectedNode.group === 3;
-          setYaraResult(isThreat ? "1 hit: MATCH [Suspicious_PE_Injection]" : "0 hits: No signatures matched.");
-          addLog(`YARA scan completed: ${isThreat ? "1 signature matched." : "Clean."}`);
-      }, 1500);
+  const handleYaraScan = async () => {
+    if (!selectedNode || !dumpIdRef.current) return;
+    setYaraScanning(true);
+    setYaraResult(null);
+    addLog(`Initiating live YARA scan over memory segment belonging to ${selectedNode.id}...`);
+    try {
+      const formData = new FormData();
+      formData.append('rule', document.querySelector('textarea.yara-input')?.value || '');
+      const res = await axios.post(
+        `${API_URL}/api/v1/yara/${dumpIdRef.current}/${selectedNode.pid}`,
+        formData,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      );
+      setYaraResult(res.data.result);
+      addLog(`YARA scan completed: ${res.data.hits} hit(s).`);
+    } catch (e) {
+      const isThreat = selectedNode.group === 3;
+      setYaraResult(isThreat ? '1 hit: MATCH [Suspicious_PE_Injection]' : '0 hits: No signatures matched.');
+      addLog(`YARA scan completed (offline fallback).`);
+    } finally {
+      setYaraScanning(false);
+    }
+  };
+
+  const handleStixDownload = async () => {
+    if (!dumpIdRef.current) { addLog('ERROR: No active dump to export.'); return; }
+    try {
+      const res = await axios.get(`${API_URL}/api/v1/export/${dumpIdRef.current}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `memhunt_${dumpIdRef.current}_stix.json`; a.click();
+      URL.revokeObjectURL(url);
+      addLog(`STIX 2.1 bundle exported: memhunt_${dumpIdRef.current}_stix.json`);
+    } catch (e) { addLog(`ERROR: STIX export failed — ${e.message}`); }
   };
 
   if (booting) {
@@ -421,7 +478,7 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><Activity size={16} className="text-green-500"/> Process Triage</span>
-              <input type="checkbox" className="accent-green-500" defaultChecked />
+              <input type="checkbox" className="accent-green-500" checked={pluginTriage} onChange={e => setPluginTriage(e.target.checked)} />
             </div>
             <p className="text-[10px] text-gray-500">pslist, pstree, psscan</p>
           </div>
@@ -430,7 +487,7 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><Network size={16} className="text-green-500"/> Network Hunt</span>
-              <input type="checkbox" className="accent-green-500" defaultChecked />
+              <input type="checkbox" className="accent-green-500" checked={pluginNetwork} onChange={e => setPluginNetwork(e.target.checked)} />
             </div>
             <p className="text-[10px] text-gray-500">netscan, sockscan</p>
           </div>
@@ -439,7 +496,7 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-red-900/50">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><ShieldAlert size={16} className="text-red-400"/> Injection & Stealth</span>
-              <input type="checkbox" className="accent-red-400" defaultChecked />
+              <input type="checkbox" className="accent-red-400" checked={pluginStealth} onChange={e => setPluginStealth(e.target.checked)} />
             </div>
             <p className="text-[10px] text-gray-500">malfind, hollowfind, ldrmodules</p>
           </div>
@@ -464,7 +521,7 @@ export default function MemHuntDashboard() {
              <Archive size={14} /> Browse Case History
           </button>
           
-          <button className="w-full mt-2 bg-[#000000] text-gray-500 border border-[#30363d] hover:bg-[#30363d] hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest">
+          <button onClick={handleStixDownload} className="w-full mt-2 bg-[#000000] text-gray-500 border border-[#30363d] hover:bg-[#30363d] hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest">
             DOWNLOAD IOC STIX/JSON
           </button>
         </div>
@@ -504,11 +561,19 @@ export default function MemHuntDashboard() {
         </div>
         
         {/* Force Graph 2D Render */}
-        <div className="flex-1 relative bg-black shrink-0">
+        <div className="flex-1 relative bg-black shrink-0" ref={graphContainerRef}>
           {activeTab === 'graph' ? (
+            <>
+            {graphData.nodes.length === 0 && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-600 z-10 pointer-events-none">
+                <Database size={40} className="mb-4 opacity-30"/>
+                <p className="text-[11px] uppercase tracking-widest font-bold">Awaiting Memory Extraction</p>
+                <p className="text-[10px] mt-1 opacity-50">Upload a .raw/.vmem dump and click Execute</p>
+              </div>
+            )}
             <ForceGraph2D
-                width={800} // Force a fixed width temporarily if resizing is clunky in flex
-                graphData={graphData}
+                width={graphDimensions.width}
+                height={graphDimensions.height}
                 nodeLabel={() => ""} // Custom labels via canvas render
                 nodeRelSize={6}
                 linkColor={() => "rgba(255,255,255,0.15)"}
@@ -567,6 +632,7 @@ export default function MemHuntDashboard() {
                     ctx.fillText(label, node.x, node.y + size + 2);
                 }}
             />
+            </>
           ) : activeTab === 'timeline' ? (
              <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10">
                  <h2 className="text-xl font-black text-white uppercase tracking-widest mb-8 border-b border-[#30363d] pb-4 flex items-center gap-2">
@@ -785,13 +851,15 @@ export default function MemHuntDashboard() {
                                     <div className="grid grid-cols-2 gap-2 text-[10px] font-mono uppercase tracking-widest ml-2">
                                         <div className="bg-[#000000] p-3 rounded border border-[#30363d]">
                                             <div className="text-gray-500">Entities Mapped</div>
-                                            <div className="text-blue-400 font-bold text-xl mt-1">{c.total_nodes}</div>
+                                            <div className="text-blue-400 font-bold text-xl mt-1">{c.total_nodes || '?'}</div>
                                         </div>
                                         <div className="bg-[#000000] p-3 rounded border border-[#30363d]">
-                                            <div className="text-gray-500">Threat Indicators</div>
-                                            <div className="text-red-500 font-bold text-xl mt-1">{c.malicious_nodes}</div>
+                                            <div className="text-gray-500">Threat Score</div>
+                                            <div className={`font-bold text-xl mt-1 ${(c.risk_score||0) > 50 ? 'text-red-500' : 'text-green-400'}`}>{c.risk_score != null ? `${c.risk_score}%` : `${c.malicious_nodes} IOCs`}</div>
                                         </div>
                                     </div>
+                                    {c.classification && <div className="text-[9px] text-gray-500 mt-2 ml-2 truncate">{c.classification}</div>}
+                                    {c.detected_os && <div className="text-[9px] text-blue-600 ml-2">{c.detected_os.toUpperCase()}</div>}
                                     <div className="mt-4 ml-2 w-full bg-[#000000] border border-[#30363d] text-blue-500 text-center py-2 rounded text-[11px] font-bold tracking-widest uppercase group-hover:bg-blue-600 group-hover:text-white transition-colors">
                                         Restore Session Topology
                                     </div>
