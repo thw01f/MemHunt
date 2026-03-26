@@ -64,6 +64,8 @@ async def status():
 
 # ───────────── Ingest ──────────────────────────────────────────────────────────
 
+import time
+
 @app.post("/api/v1/ingest")
 async def ingest_dump(
     file: UploadFile = File(...),
@@ -72,7 +74,7 @@ async def ingest_dump(
     stealth: bool = Form(True),
 ):
     dump_dir = workspace_path("dumps")
-    safe_name = file.filename.replace(" ", "_")
+    safe_name = f"{int(time.time())}_{file.filename.replace(' ', '_')}"
     target = dump_dir / safe_name
     try:
         with open(target, "wb+") as buffer:

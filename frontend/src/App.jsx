@@ -223,6 +223,7 @@ export default function MemHuntDashboard() {
       const res = await axios.post(`${API_URL}/api/v1/ingest`, formData, {
         headers: { "Content-Type": "multipart/form-data" }
       });
+      dumpIdRef.current = res.data.file; // Update to unique backend name
       setStatus("Extracting Memory...");
       setTaskId(res.data.task_id);
       addLog(`Memory dump ingested. Celery Omni-Extractor running: Task ${res.data.task_id}`);
@@ -507,7 +508,7 @@ export default function MemHuntDashboard() {
 
           <button 
             onClick={handleUpload}
-            disabled={!file || taskId !== null}
+            disabled={!file || taskId !== null || status === "Uploading & Ingesting..."}
             className="w-full mt-4 bg-green-900/30 hover:bg-green-900/50 text-green-500 border border-green-500 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold uppercase tracking-widest"
           >
             {taskId ? <Activity size={14} className="animate-spin flex-shrink-0" /> : <Play size={14} className="flex-shrink-0" />} 
