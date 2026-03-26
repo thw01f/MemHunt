@@ -364,7 +364,7 @@ export default function MemHuntDashboard() {
              <button onClick={() => setIsMenuOpen(!isMenuOpen)} className={`text-gray-400 hover:text-white transition-colors p-1.5 rounded-md ${isMenuOpen ? 'bg-[#30363d]' : ''}`}>
                  <Menu size={20} />
              </button>
-             <Cpu size={18} className="text-blue-500" />
+             <ShieldAlert size={18} className="text-red-500" />
              <span className="text-sm font-bold text-white tracking-widest uppercase">MemHunt</span>
          </div>
          
@@ -479,7 +479,12 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><Activity size={16} className="text-green-500"/> Process Triage</span>
-              <input type="checkbox" className="accent-green-500" checked={pluginTriage} onChange={e => setPluginTriage(e.target.checked)} />
+              <button 
+                onClick={() => setPluginTriage(!pluginTriage)} 
+                className={`text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded transition-colors ${pluginTriage ? 'bg-green-900/40 text-green-400 border border-green-500/50' : 'bg-[#30363d] text-gray-400 border border-gray-600'}`}
+              >
+                {pluginTriage ? 'ENABLED' : 'DISABLED'}
+              </button>
             </div>
             <p className="text-[10px] text-gray-500">pslist, pstree, psscan</p>
           </div>
@@ -488,7 +493,12 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><Network size={16} className="text-green-500"/> Network Hunt</span>
-              <input type="checkbox" className="accent-green-500" checked={pluginNetwork} onChange={e => setPluginNetwork(e.target.checked)} />
+              <button 
+                onClick={() => setPluginNetwork(!pluginNetwork)} 
+                className={`text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded transition-colors ${pluginNetwork ? 'bg-green-900/40 text-green-400 border border-green-500/50' : 'bg-[#30363d] text-gray-400 border border-gray-600'}`}
+              >
+                {pluginNetwork ? 'ENABLED' : 'DISABLED'}
+              </button>
             </div>
             <p className="text-[10px] text-gray-500">netscan, sockscan</p>
           </div>
@@ -497,7 +507,12 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-red-900/50">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><ShieldAlert size={16} className="text-red-400"/> Injection & Stealth</span>
-              <input type="checkbox" className="accent-red-400" checked={pluginStealth} onChange={e => setPluginStealth(e.target.checked)} />
+              <button 
+                onClick={() => setPluginStealth(!pluginStealth)} 
+                className={`text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded transition-colors ${pluginStealth ? 'bg-red-900/40 text-red-400 border border-red-500/50' : 'bg-[#30363d] text-gray-400 border border-gray-600'}`}
+              >
+                {pluginStealth ? 'ENABLED' : 'DISABLED'}
+              </button>
             </div>
             <p className="text-[10px] text-gray-500">malfind, hollowfind, ldrmodules</p>
           </div>
@@ -562,7 +577,7 @@ export default function MemHuntDashboard() {
         </div>
         
         {/* Force Graph 2D Render */}
-        <div className="flex-1 relative bg-black shrink-0" ref={graphContainerRef}>
+        <div className="flex-1 w-full h-full relative bg-black overflow-hidden" ref={graphContainerRef}>
           {activeTab === 'graph' ? (
             <>
             {graphData.nodes.length === 0 && (
@@ -573,8 +588,8 @@ export default function MemHuntDashboard() {
               </div>
             )}
             <ForceGraph2D
-                width={graphDimensions.width}
-                height={graphDimensions.height}
+                width={graphDimensions.width || 800}
+                height={graphDimensions.height || 600}
                 nodeLabel={() => ""} // Custom labels via canvas render
                 nodeRelSize={6}
                 linkColor={() => "rgba(255,255,255,0.15)"}
