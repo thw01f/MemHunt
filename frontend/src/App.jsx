@@ -945,14 +945,18 @@ export default function App() {
                 height={graphDimensions.height}
                 nodeRelSize={7}
                 
-                // Forensic Palette: Type-aware coloring
+                // Forensic Palette: Type-aware coloring (Optimized for Pure Black)
                 nodeColor={n => {
                     const isHighlighted = highlightNodes.has(n.id);
-                    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(80, 80, 80, 0.05)';
+                    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(60, 60, 60, 0.03)'; // Deep dimming for focus
                     
                     if (n.type === 'Network Socket') return '#bf7af0'; // Protocol Purple
+                    if (n.type === 'Memory Dump') return '#ffd700';    // Golden Root
+                    if (n.type === 'Driver' || n.type === 'Module') return '#00ff9f'; // Forensic Jade
+                    
                     if (n.score > 75) return '#ff4b4b'; // Threat Red
                     if (n.score > 40) return '#f0ad4e'; // Warning Amber
+                    
                     return isHighlighted ? '#00e5ff' : '#d1d5db'; // Active Cyan / Passive Light Gray
                 }}
                 
@@ -968,6 +972,10 @@ export default function App() {
                 
                 backgroundColor="#000000"
                 onNodeClick={handleNodeClick}
+                onBackgroundClick={() => {
+                   setSelectedNode(null);
+                   updateHighlights(null);
+                }}
                 onNodeHover={handleNodeHover}
                 onNodeDrag={handleNodeHover}
                 onNodeDragEnd={() => handleNodeHover(null)}
