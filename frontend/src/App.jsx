@@ -1148,14 +1148,20 @@ export default function App() {
           )}
 
           {/* Live YARA Scanner Update */}
-          <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
+          <div className="bg-[#0D1117] p-3 rounded border border-[#30363d] relative overflow-hidden">
+             <div className="absolute top-0 right-0 w-8 h-8 opacity-10">
+                <Terminal size={32} className="text-cyan-500" />
+             </div>
              <h3 className="text-[10px] text-gray-500 uppercase tracking-wider mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
                 Live YARA Scanner <Terminal size={12}/>
              </h3>
-             <textarea className="w-full h-24 bg-black border border-[#30363d] rounded p-2 text-[10px] text-green-400 resize-none font-mono focus:outline-none focus:border-cyan-500" defaultValue={"rule target_payload {\n  strings:\n    $a = \"http://185.15.5.5\"\n  condition:\n    $a\n}"}></textarea>
+             <textarea 
+                className="yara-input w-full h-24 bg-black border border-[#30363d] rounded p-2 text-[10px] text-green-400 resize-none font-mono focus:outline-none focus:border-cyan-500" 
+                defaultValue={"rule detect_sus_payload {\n  strings:\n    $addr = /185\\.15\\.5\\.5/\n    $cmd = \"cmd.exe\"\n  condition:\n    any of them\n}"}
+             ></textarea>
              
              {yaraResult && (
-                 <div className={`mt-2 text-[10px] font-bold p-1 border rounded ${yaraResult.includes('1 hit') ? 'text-red-400 bg-red-900/20 border-red-900/50' : 'text-green-400 bg-green-900/20 border-green-900/50'}`}>
+                 <div className={`mt-2 text-[10px] font-bold p-2 border rounded ${yaraResult.includes('hit') ? 'text-red-400 bg-red-900/20 border-red-900/50' : 'text-green-400 bg-green-900/20 border-green-900/50'}`}>
                      &gt; {yaraResult}
                  </div>
              )}
@@ -1163,8 +1169,8 @@ export default function App() {
              <button 
                 onClick={handleYaraScan}
                 disabled={!selectedNode || yaraScanning}
-                className="w-full mt-2 bg-[#30363d] hover:bg-gray-600 text-[10px] uppercase font-bold py-2 rounded border border-gray-600 transition-colors text-white disabled:opacity-50 disabled:cursor-not-allowed">
-                {yaraScanning ? "Scanning Matrix..." : "Scan Memory Segment"}
+                className="w-full mt-2 bg-[#161b22] hover:bg-[#30363d] text-[10px] uppercase font-black py-2 rounded border border-[#30363d] transition-all hover:border-cyan-500/50 text-white disabled:opacity-50 disabled:cursor-not-allowed">
+                {yaraScanning ? "STIRRING THE MATRIX..." : "EXECUTE MEMORY SCAN"}
              </button>
           </div>
           
@@ -1237,27 +1243,38 @@ export default function App() {
                         { id: 'neo4j', label: 'Neo4j Graph DB', status: healthData?.neo4j },
                         { id: 'redis', label: 'Redis Pub/Sub', status: healthData?.redis },
                         { id: 'worker', label: 'Celery Worker Pool', status: healthData?.worker },
-                        { id: 'ai_lib', label: 'Lucy AI Runtime', status: healthData?.ai?.lgbm_ready ? 'ok' : 'error', subtext: healthData?.ai?.lgbm_ready ? 'LightGBM Enabled' : 'Runtime Missing' },
-                        { id: 'ai_model', label: 'ML Model Integrity', status: healthData?.ai?.model_loaded ? 'ok' : 'error', subtext: healthData?.ai?.model_loaded ? 'Weights Loaded' : 'Heuristic Fallback' },
-                        { id: 'ws', label: 'WebSocket Stream', status: wsConnected ? 'ok' : 'error', subtext: wsConnected ? 'Connected' : 'Disconnected' }
-                    ].map((svc) => (
-                        <div key={svc.id} className="flex items-center justify-between p-3 bg-[#161B22] rounded border border-[#30363d] group hover:border-gray-500 transition-colors">
+                        { id: 'ai_lib', label: 'Lucy AI Runtime', status: (healthData?.ai?.lgbm_ready || healthData?.ai?.torch_ready) ? 'ok' : 'error', subtext: healthData?.ai?.lgbm_ready ? 'LightGBM Ensemble Active' : 'Heuristic Fallback' },
+                        { id: 'ai_model', label: 'ML Model Integrity', status: healthData?.ai?.model_loaded ? 'ok' : 'error', subtext: healthData?.ai?.model_loaded ? 'Weights Synchronized' : 'Weights Missing' },
+                    ].map(svc => (
+                        <div key={svc.id} className="flex items-center justify-between p-3 bg-[#161B22] rounded border border-[#30363d] group hover:border-[#3b82f6]/50 transition-all">
                             <div className="flex flex-col">
-                                <span className="text-xs text-gray-300 font-bold uppercase tracking-wider">{svc.label}</span>
-                                <span className="text-[9px] text-gray-600 mt-0.5 font-mono">{svc.subtext || (svc.status === 'ok' ? 'Operational' : 'Unavailable')}</span>
+                                <span className="text-[11px] text-gray-400 font-bold uppercase tracking-widest">{svc.label}</span>
+                                <span className="text-[9px] text-gray-600 mt-1 pb-2 font-mono">{svc.subtext || (svc.status === 'ok' ? 'Online / Stable' : 'Service Offline')}</span>
                             </div>
                             <div className="flex items-center gap-3">
-                                {svc.status === 'ok' && <span className="text-[9px] text-green-500/50 font-bold uppercase">Ready</span>}
+                                {svc.status === 'ok' && <span className="text-[8px] text-green-500/50 font-black uppercase tracking-tighter">Ready</span>}
                                 <div className={`w-3 h-3 rounded-full ${svc.status === 'ok' ? 'bg-green-500 animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.6)]' : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]'}`}></div>
                             </div>
                         </div>
                     ))}
                 </div>
 
-                <div className="mt-8 flex flex-col items-center gap-2">
-                    <p className="text-[9px] text-gray-600 uppercase tracking-widest">Polling internal services every 5000ms</p>
-                    <div className="w-full bg-[#30363d] h-[1px]"></div>
-                    <p className="text-[8px] text-gray-700 italic">MemHunt Workstation Node: {window.location.hostname}</p>
+                {!healthData?.ai?.model_loaded && (
+                    <div className="mt-6 p-3 bg-red-900/10 border border-red-900/40 rounded flex flex-col gap-3">
+                        <div className="text-[10px] text-red-400 uppercase font-black tracking-widest leading-relaxed">
+                             Lucy AI: Running in heuristic mode. Weights required for high-fidelity verdicts.
+                        </div>
+                        <button 
+                            onClick={e => { e.stopPropagation(); setHealthOpen(false); handleModelFetch(); }}
+                            className="w-full bg-red-500 hover:bg-red-400 text-white text-[10px] uppercase font-bold py-2 rounded shadow-lg transition-all"
+                        >
+                            Synchronize Core Weights
+                        </button>
+                    </div>
+                )}
+
+                <div className="mt-6 text-center">
+                    <p className="text-[9px] text-gray-700 uppercase tracking-[0.3em] font-mono">Diagnostic Unit // v2.4.0</p>
                 </div>
             </div>
         </div>

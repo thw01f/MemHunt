@@ -280,31 +280,43 @@ async def get_cases():
 @app.post("/api/v1/yara/{dump_id}/{pid}")
 async def yara_scan(dump_id: str, pid: int, rule: str = Form("")):
     """
-    Basic YARA string-match simulation using stored FLOSS strings from Neo4j.
-    Checks whether any string in the rule body appears in the process's floss_strings.
+    Perform high-fidelity binary signature scanning on carved memory segments using YARA.
     """
-    details = neo4j_conn.get_node_details(dump_id, pid)
-    if not details:
-        raise HTTPException(status_code=404, detail="Process not found in graph.")
+    import yara
+    from core.workspace import get_carve_dir
+    
+    carve_dir = get_carve_dir(dump_id)
+    # Volatility dump filenames typically look like: <dump_id>.pid.<pid>.vac.<vaddr>.dmp
+    # We look for files containing the PID part
+    targets = list(carve_dir.glob(f"*.pid.{pid}.*"))
+    
+    if not targets:
+        return {"status": "error", "message": f"No carved memory segments found for PID {pid}."}
 
-    floss = details.get("floss_strings", [])
-    hits = []
+    try:
+        # Compile user-provided rules
+        yara_rules = yara.compile(source=rule)
+        all_hits = []
+        
+        for target in targets:
+            matches = yara_rules.match(str(target))
+            for m in matches:
+                all_hits.append({
+                    "rule": m.rule,
+                    "tags": m.tags,
+                    "hits": [{"offset": h[0], "identifier": h[1], "data": h[2].hex()[:64]} for h in m.strings]
+                })
 
-    # Parse simple string patterns from YARA rule: lines like $x = "string"
-    import re
-    patterns = re.findall(r'\$\w+\s*=\s*"([^"]+)"', rule)
-    for pat in patterns:
-        for s in floss:
-            if pat.lower() in s.lower():
-                hits.append(f"MATCH: pattern '{pat}' found in floss string: {s}")
-
-    return {
-        "pid": pid,
-        "dump_id": dump_id,
-        "hits": len(hits),
-        "matches": hits,
-        "result": f"{len(hits)} hit(s): {hits[0]}" if hits else "0 hits: No signatures matched.",
-    }
+        return {
+            "pid": pid,
+            "dump_id": dump_id,
+            "hits": len(all_hits),
+            "matches": all_hits,
+            "result": f"{len(all_hits)} signature matched in memory matrix." if all_hits else "0 hits: Segment is clean of signatures.",
+        }
+    except Exception as e:
+        logger.error(f"YARA Engine Failure: {e}")
+        return {"status": "error", "message": f"Compilation Error: {str(e)}"}
 
 # ───────────── Hex Viewer ──────────────────────────────────────────────────────
 
@@ -405,8 +417,8 @@ async def fetch_models():
                 with open(model_path, "wb") as f:
                     f.write(response.content)
                 logger.info(f"Lucy AI Weights synchronized: {model_path}")
-                # Reload model in engine
-                lucy_engine.lgbm_model = lucy_engine._load_model()
+                # Reload model in engine manually for immediate effect
+                lucy_engine.reload_models()
                 return {"status": "done", "file": "lgbm.pkl", "size": len(response.content)}
             else:
                 logger.error(f"Model Retrieval Failure: HTTP {response.status_code}")

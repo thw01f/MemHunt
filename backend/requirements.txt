@@ -12,3 +12,4 @@ celery
 redis
 httpx
 pandas
+yara-python

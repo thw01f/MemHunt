@@ -138,6 +138,20 @@ class LucyAIEngine:
             "verdict": "MALICIOUS" if final_score > 0.75 else "SUSPICIOUS" if final_score > 0.4 else "SAFE"
         }
 
+    def get_status(self) -> dict:
+        """Return readiness status of the AI sub-system."""
+        return {
+            "lgbm_ready": LGBM_AVAILABLE,
+            "torch_ready": TORCH_AVAILABLE,
+            "model_loaded": self.lgbm_model is not None,
+            "rule_fallback": not (LGBM_AVAILABLE and self.lgbm_model is not None)
+        }
+
+    def reload_models(self):
+        """Re-initialize models from disk if they exist."""
+        self.lgbm_model = self._load_model()
+        logger.info(f"Lucy Engine re-initialized. Model loaded: {self.lgbm_model is not None}")
+
 # Singleton instance
 lucy_engine = LucyAIEngine()
 
