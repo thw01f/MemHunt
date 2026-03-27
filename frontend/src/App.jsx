@@ -686,8 +686,8 @@ export default function App() {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
         <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, #00ff41 2px, #00ff41 4px)' }}></div>
-        <div className="mb-8 relative z-10 transition-all duration-1000">
-          <img src="/logo.png" alt="MemHunt Logo" className="w-32 h-32 mx-auto animate-forensic-spin" />
+        <div className="animate-pulse mb-8 relative z-10">
+          <img src="/logo.png" alt="MemHunt Logo" className="w-32 h-32 mx-auto drop-shadow-[0_0_20px_rgba(239,68,68,0.9)]" />
         </div>
         <h1 className="text-6xl font-black tracking-[0.5em] mb-4 drop-shadow-[0_0_15px_rgba(0,255,65,0.7)] relative z-10">MEMHUNT</h1>
         <p className="text-lg tracking-[0.6em] text-[#008f11] font-black text-center mt-4 relative z-10">
@@ -712,8 +712,8 @@ export default function App() {
           </button>
           <div className="flex items-center gap-3 group cursor-default">
             <div className="relative">
-              <img src="/logo.png" alt="MemHunt" className="w-9 h-9 animate-forensic-spin" />
-              <div className="absolute inset-0 bg-red-500/10 blur-xl rounded-full animate-pulse"></div>
+              <img src="/logo.png" alt="MemHunt" className="w-9 h-9 drop-shadow-[0_0_10px_rgba(239,68,68,0.7)] animate-pulse" />
+              <div className="absolute inset-0 bg-red-500/20 blur-xl rounded-full animate-pulse"></div>
             </div>
             <div className="flex flex-col">
               <span className="text-lg font-black text-white tracking-[0.2em] uppercase leading-tight">MemHunt</span>
@@ -758,16 +758,17 @@ export default function App() {
               </div>
               <div className="flex items-center justify-between text-[9px] mt-1 pr-1">
                 <span className="text-gray-600">Current: <span className="text-gray-400">{workspaceDir}</span></span>
-                {workspaceLoading && <Activity size={8} className="animate-spin text-blue-500" />}
+                {workspaceLoading && <img src="/logo.png" className="w-3 h-3 animate-forensic-spin" alt="Loading" />}
               </div>
               {workspaceError && <div className="text-[9px] text-red-500 mt-1 font-bold animate-pulse">{workspaceError}</div>}
               <button
                 onClick={handleWorkspaceSave}
                 disabled={workspaceLoading}
-                className={`mt-3 w-full p-2 rounded text-[10px] uppercase tracking-widest font-black transition-all border shadow-lg ${
-                  workspaceLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50 animate-pulse' : 'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
+                className={`mt-3 w-full p-2 rounded text-[10px] uppercase tracking-widest font-black transition-all border shadow-lg flex items-center justify-center gap-2 ${
+                  workspaceLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50' : 'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
                 }`}
               >
+                {workspaceLoading && <img src="/logo.png" className="w-3 h-3 animate-forensic-spin" alt="Loading" />}
                 {workspaceLoading ? "VALIDATING PATH..." : "Commit Workspace Change"}
               </button>
             </div>
@@ -840,8 +841,8 @@ export default function App() {
             <div className="h-96 overflow-y-auto p-2 bg-[#000000] custom-scrollbar">
               {explorerLoading ? (
                 <div className="h-full flex flex-col items-center justify-center gap-4">
-                  <Activity size={32} className="text-blue-500 animate-spin" />
-                  <span className="text-[10px] text-blue-500 font-black tracking-[0.3em] animate-pulse">SCANNING DIRECTORY...</span>
+                  <img src="/logo.png" className="w-10 h-10 animate-forensic-spin" alt="Loading" />
+                  <span className="text-[10px] text-blue-500 font-black tracking-[0.3em] animate-pulse uppercase">Scanning Filesystem...</span>
                 </div>
               ) : explorerDirs.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-gray-700 gap-2">
@@ -1296,6 +1297,11 @@ export default function App() {
                   <p><span className="text-green-500 font-bold">User SID:</span> {nodeMeta.sid || 'N/A'}</p>
                   <p className="text-blue-400 mt-2 p-1 bg-[#000000] rounded overflow-x-auto whitespace-nowrap border border-[#30363d]">{nodeMeta.cmdline || 'N/A'}</p>
                 </div>
+              ) : selectedNode ? (
+                <div className="flex flex-col items-center justify-center py-4 gap-2">
+                   <img src="/logo.png" className="w-8 h-8 animate-forensic-spin opacity-50" alt="Loading" />
+                   <span className="text-[9px] text-blue-500 font-black tracking-widest animate-pulse">EXTRACTING METADATA...</span>
+                </div>
               ) : (
                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a node to fetch data</p>
               )}
@@ -1313,7 +1319,7 @@ export default function App() {
                   </span>
                 )}
               </h3>
-              {nodeMeta && nodeMeta.reasoning && nodeMeta.reasoning.length > 0 ? (
+              {selectedNode && nodeMeta && nodeMeta.reasoning && nodeMeta.reasoning.length > 0 ? (
                 <ul className="text-[10px] font-mono list-none mt-2 space-y-2">
                   {nodeMeta.reasoning.map((r, i) => (
                     <li key={i} className="flex gap-2">
@@ -1328,6 +1334,11 @@ export default function App() {
                     </span>
                   </li>
                 </ul>
+              ) : selectedNode ? (
+                <div className="flex flex-col items-center justify-center py-4 gap-2">
+                   <img src="/logo.png" className="w-8 h-8 animate-forensic-spin opacity-50" alt="Loading" />
+                   <span className="text-[9px] text-purple-500 font-black tracking-widest animate-pulse">CONSULTING LUCY AI...</span>
+                </div>
               ) : (
                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a node for AI analysis</p>
               )}
