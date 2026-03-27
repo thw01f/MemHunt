@@ -5,7 +5,7 @@ import axios from 'axios';
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
-export default function MemHuntDashboard() {
+export default function App() {
   const [activeTab, setActiveTab] = useState('graph');
   const [graphMode, setGraphMode] = useState('all'); // 'all' or 'threats'
   const [selectedNode, setSelectedNode] = useState(null);
@@ -40,7 +40,9 @@ export default function MemHuntDashboard() {
   const [aiRelational, setAiRelational] = useState(true);
 
   const [symbolLoading, setSymbolLoading] = useState(false);
-  const [symbolStatus, setSymbolStatus] = useState(null);
+  const [symbolStatus, setSymbolStatus] = useState("");
+  const [modelLoading, setModelLoading] = useState(false);
+  const [modelStatus, setModelStatus] = useState("");
 
   const graphContainerRef = useRef(null); // Dynamic graph sizing
   const [graphDimensions, setGraphDimensions] = useState({ width: 800, height: 600 });
@@ -519,31 +521,22 @@ export default function MemHuntDashboard() {
   };
 
   const handleSymbolFetch = async () => {
-    if (!status.includes("SUCCESS") && !file) {
-        addLog("ERROR: No detected OS banner found. Analyze a dump first.");
-        return;
-    }
+    if (osDetails.includes("AWAITING")) return;
     setSymbolLoading(true);
-    setSymbolStatus("Searching Foundation Repository...");
-    addLog(`Symbol Automator: Fetching symbols for ${osDetails}...`);
-    
+    setSymbolStatus("Negotiating Foundation...");
     try {
-        const formData = new FormData();
-        formData.append('banner', osDetails);
-        const res = await axios.post(`${API_URL}/api/v1/symbols/fetch`, formData);
-        
-        if (res.data.status === 'done') {
-            setSymbolStatus("Symbols Ready");
-            addLog(`SUCCESS: ${res.data.message}`);
-        } else {
-            setSymbolStatus("Fetch Failed");
-            addLog(`ERROR: ${res.data.message}`);
-        }
-    } catch (e) {
-        setSymbolStatus("Error");
-        addLog(`ERROR: Symbol Automator failed to connect to backend.`);
+      const resp = await axios.post("/api/v1/symbols/fetch", { banner: osDetails });
+      if (resp.data.status === "done") {
+        setSymbolStatus("Symbols Ready");
+        addLog(`Forensic [Symbols]: ${resp.data.file} synchronized.`);
+      } else {
+        setSymbolStatus("Fetch Error");
+      }
+    } catch (err) {
+      setSymbolStatus("Failed");
+      addLog(`ERROR: Symbol Automator failed to connect to backend.`);
     } finally {
-        setTimeout(() => setSymbolLoading(false), 2000);
+      setTimeout(() => setSymbolLoading(false), 3000);
     }
   };
 
@@ -718,12 +711,23 @@ export default function MemHuntDashboard() {
           <button 
             onClick={handleSymbolFetch}
             disabled={symbolLoading || osDetails.includes("AWAITING")}
-            className={`w-full mb-6 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${
+            className={`w-full mb-2 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${
                 symbolLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50 animate-pulse' : 
                 'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
             }`}
           >
             <Clock size={14}/> {symbolLoading ? (symbolStatus || "Fetching...") : "Auto-Fetch Kernel Symbols"}
+          </button>
+
+          <button 
+            onClick={handleModelFetch}
+            disabled={modelLoading}
+            className={`w-full mb-6 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${
+                modelLoading ? 'bg-purple-900/20 text-purple-400 border-purple-500/50 animate-pulse' : 
+                'bg-purple-600/10 text-purple-500 border-purple-600/30 hover:bg-purple-600 hover:text-white'
+            }`}
+          >
+            <Database size={14}/> {modelLoading ? (modelStatus || "Syncing...") : "Synchronize Lucy ML Weights"}
           </button>
 
           <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Hunt Profiles (Volatility 3)</h2>
@@ -1177,6 +1181,8 @@ export default function MemHuntDashboard() {
                         { id: 'neo4j', label: 'Neo4j Graph DB', status: healthData?.neo4j },
                         { id: 'redis', label: 'Redis Pub/Sub', status: healthData?.redis },
                         { id: 'worker', label: 'Celery Worker Pool', status: healthData?.worker },
+                        { id: 'ai_lib', label: 'Lucy AI Runtime', status: healthData?.ai?.lgbm_ready ? 'ok' : 'error', subtext: healthData?.ai?.lgbm_ready ? 'LightGBM Enabled' : 'Runtime Missing' },
+                        { id: 'ai_model', label: 'ML Model Integrity', status: healthData?.ai?.model_loaded ? 'ok' : 'error', subtext: healthData?.ai?.model_loaded ? 'Weights Loaded' : 'Heuristic Fallback' },
                         { id: 'ws', label: 'WebSocket Stream', status: wsConnected ? 'ok' : 'error', subtext: wsConnected ? 'Connected' : 'Disconnected' }
                     ].map((svc) => (
                         <div key={svc.id} className="flex items-center justify-between p-3 bg-[#161B22] rounded border border-[#30363d] group hover:border-gray-500 transition-colors">
@@ -1204,3 +1210,4 @@ export default function MemHuntDashboard() {
     </div>
   );
 }
+

@@ -9,7 +9,7 @@ celery_app = Celery(
     "memhunt_tasks",
     broker=CELERY_BROKER_URL,
     backend=CELERY_RESULT_BACKEND,
-    include=["core.dispatcher"]
+    include=["core.tasks"]
 )
 
 celery_app.conf.update(

@@ -8,6 +8,7 @@ import shutil
 
 from celery.result import AsyncResult
 from core.celery_app import celery_app
+from core.ai_engine import analyze_process_tree, lucy_engine
 from core.tasks import process_memory_dump
 from core.db import neo4j_conn
 from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path
@@ -54,19 +55,21 @@ manager = ConnectionManager()
 
 async def log_broadcaster():
     """Subscribes to Redis and broadcasts logs to all WebSocket clients."""
-    r = aioredis.from_url("redis://redis:6379/0", decode_responses=True)
-    pubsub = r.pubsub()
-    await pubsub.subscribe("memhunt_logs")
-    
     while True:
         try:
-            message = await pubsub.get_message(ignore_subscribe_messages=True)
-            if message:
-                log_data = json.loads(message["data"])
-                await manager.broadcast(log_data)
+            r = aioredis.from_url("redis://redis:6379/0", decode_responses=True)
+            async with r.pubsub() as pubsub:
+                await pubsub.subscribe("memhunt_logs")
+                async for message in pubsub.listen():
+                    if message["type"] == "message":
+                        try:
+                            log_data = json.loads(message["data"])
+                            await manager.broadcast(log_data)
+                        except Exception as e:
+                            logger.error(f"WS Broadcast Parse Error: {e}")
         except Exception as e:
-            print(f"Broadcaster Error: {e}")
-        await asyncio.sleep(0.01)
+            logger.error(f"WebSocket Broadcaster Connection Failed: {e}")
+            await asyncio.sleep(5) # Delay before reconnecting to Redis
 
 @app.on_event("startup")
 async def startup_event():
@@ -342,6 +345,7 @@ async def get_health():
         "neo4j": "error",
         "redis": "error",
         "worker": "error",
+        "ai": lucy_engine.get_status(),
         "timestamp": datetime.now().isoformat()
     }
     
@@ -368,6 +372,38 @@ async def get_health():
     except: pass
     
     return status
+
+
+@app.post("/api/v1/models/fetch")
+async def fetch_models():
+    """
+    Fetch pre-trained Lucy ML models (LightGBM) from the foundation repository.
+    """
+    logger.info("Deep Diagnostic: Fetching Lucy AI Model Weights (lgbm.pkl)...")
+    try:
+        model_dir = workspace_path("models")
+        model_path = model_dir / "lgbm.pkl"
+        
+        # Placeholder for actual foundation model download URL
+        # For this hunt, we'll download from a forensic artifact store
+        url = "https://github.com/thw01f/MemHunt-Models/raw/main/lgbm.pkl"
+        
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url, timeout=60.0, follow_redirects=True)
+            if response.status_code == 200:
+                with open(model_path, "wb") as f:
+                    f.write(response.content)
+                logger.info(f"Lucy AI Weights synchronized: {model_path}")
+                # Reload model in engine
+                lucy_engine.lgbm_model = lucy_engine._load_model()
+                return {"status": "done", "file": "lgbm.pkl", "size": len(response.content)}
+            else:
+                logger.error(f"Model Retrieval Failure: HTTP {response.status_code}")
+                return {"status": "error", "message": f"HTTP {response.status_code} from repository."}
+                
+    except Exception as e:
+        logger.error(f"Model Fetch Error: {e}")
+        return {"status": "error", "message": str(e)}
 
 # ───────────── IOC / STIX Export ──────────────────────────────────────────────
 

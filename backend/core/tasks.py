@@ -31,137 +31,144 @@ def broadcast_log(message: str, level: str = "INFO"):
     except Exception as e:
         logger.error(f"Failed to broadcast log: {e}")
 
-def _run_cmd(cmd):
-    """Refactored subprocess runner with timeout and error handling."""
+def _run_vol_plugin(dump_file_path: str, plugin: str) -> list:
+    """Run a Volatility 3 plugin and return parsed JSON rows."""
+    broadcast_log(f"Executing Volatility 3: {plugin}")
     try:
+        # Volatility CRITICAL: always use "-r json" flag
+        cmd = ["vol", "-f", dump_file_path, "-r", "json", plugin]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        
         if res.returncode != 0:
-            logger.error(f"Command failed: {' '.join(cmd)} - {res.stderr[:500]}")
-            return None
-        return res.stdout
+            logger.error(f"Volatility failure: {res.stderr[:500]}")
+            return []
+            
+        json_start = res.stdout.find("[")
+        if json_start != -1:
+            return json.loads(res.stdout[json_start:])
+        return []
     except Exception as e:
-        logger.error(f"Subprocess Exception: {e}")
-        return None
+        logger.error(f"Error executing {plugin}: {e}")
+        return []
+
+def _detect_os(dump_file_path: str) -> str:
+    """Fingerprint target OS banner."""
+    broadcast_log("Probing memory image for OS fingerprint...")
+    try:
+        cmd = ["vol", "-f", dump_file_path, "banners.Banners"]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        output_lower = res.stdout.lower()
+        if "linux" in output_lower: return "linux"
+        return "windows"
+    except Exception as e:
+        logger.error(f"Detection failed: {e}")
+        return "windows"
 
 @celery_app.task(bind=True)
 def process_memory_dump(self, dump_path: str, settings: dict = None):
+    """
+    Unified forensic pipeline task.
+    """
     dump_id = os.path.basename(dump_path)
-    broadcast_log(f"Starting forensic analysis on {dump_id}")
+    broadcast_log(f"Forensic Extraction Started: {dump_id}")
+    
+    settings = settings or {"triage": True, "network": True, "stealth": True}
     carve_dir = workspace_path("dumps") / dump_id / "carves"
     carve_dir.mkdir(parents=True, exist_ok=True)
     
-    settings = settings or {"triage": True, "network": True, "stealth": True}
-    self.update_state(state='PROGRESS', meta={'step': 'Forensic Initialization', 'progress': 5})
-    
-    plugins = ["windows.pslist", "windows.netscan", "windows.malfind", "windows.malware.hollowprocesses"]
+    # ── Phase 1: OS Recognition ──────────────────────────────────────────────
+    detected_os = _detect_os(dump_path)
+    broadcast_log(f"Target Identity: {detected_os.upper()} platform detected.")
+
+    # ── Phase 2: Topology Extraction ─────────────────────────────────────────
+    self.update_state(state='PROGRESS', meta={'step': 'Running Volatility', 'progress': 10})
+    plugins = []
+    if settings.get("triage"):
+        plugins.extend([f"{detected_os}.pslist", f"{detected_os}.pstree"])
+    if settings.get("network"):
+        plugins.append(f"{detected_os}.netscan" if detected_os == "windows" else "linux.netstat")
+    if settings.get("stealth"):
+        plugins.append(f"{detected_os}.malfind")
+
     telemetry = {}
-
-    # 1. Run dispatcher.py for plugins
     for i, plugin in enumerate(plugins):
-        self.update_state(state='PROGRESS', meta={'step': f'Running {plugin}', 'progress': 10 + (i * 10)})
-        broadcast_log(f"Executing plugin: {plugin}")
-        # Run dispatcher script as subprocess
-        out = _run_cmd(["python3", "core/dispatcher.py", "-f", dump_path, "-p", plugin])
-        if out:
-            try:
-                telemetry[plugin] = json.loads(out)
-            except:
-                telemetry[plugin] = []
-        else:
-            telemetry[plugin] = []
+        progress = 10 + (i * (40 // len(plugins)))
+        self.update_state(state='PROGRESS', meta={'step': f'Analyzing {plugin}', 'progress': progress})
+        telemetry[plugin] = _run_vol_plugin(dump_path, plugin)
 
-    # 2. Memory Carving (malfind)
-    self.update_state(state='PROGRESS', meta={'step': 'Carving Malicious Segments', 'progress': 50})
-    _run_cmd(["vol", "-f", dump_path, "-o", str(carve_dir), "-r", "json", "windows.malfind", "--dump"])
+    # ── Phase 3: Binary Carving ───────────────────────────────────────────────
+    self.update_state(state='PROGRESS', meta={'step': 'Carving Segments', 'progress': 50})
+    malfind_key = f"{detected_os}.malfind"
+    if telemetry.get(malfind_key):
+        broadcast_log(f"Carving {len(telemetry[malfind_key])} injected memory segments...")
+        cmd = ["vol", "-f", dump_path, "-o", str(carve_dir), "-r", "json", malfind_key, "--dump"]
+        subprocess.run(cmd, capture_output=True, timeout=180)
 
-    # 3. Analyze Carves with Capa/FLOSS
-    self.update_state(state='PROGRESS', meta={'step': 'Binary Analysis (Capa/FLOSS)', 'progress': 60})
+    # ── Phase 4: Binary Enrichment ────────────────────────────────────────────
+    self.update_state(state='PROGRESS', meta={'step': 'Enriching Carves', 'progress': 60})
     binary_insights = {}
-    for binary in carve_dir.glob("*.dmp"):
-        filename = binary.name
-        insights = {"capa": [], "floss": []}
-        
-        # Run Capa
-        capa_out = _run_cmd(["capa", "-j", str(binary)])
-        if capa_out:
-            try:
-                data = json.loads(capa_out)
-                # Extract MITRE ATT&CK tags from 'rules'
-                for rule_name, rule_meta in data.get("rules", {}).items():
-                    attck = rule_meta.get("meta", {}).get("att&ck", [])
-                    if attck:
-                        insights["capa"].extend([f"{a['id']} - {a['capability']}" for a in attck])
-            except: pass
-            
-        # Run FLOSS
-        floss_out = _run_cmd(["floss", str(binary), "--no-static-strings"])
-        if floss_out:
-            # Simple line parsing for interesting strings
-            lines = [line.strip() for line in floss_out.split("\n") if len(line.strip()) > 8]
-            insights["floss"] = lines[:20] # Cap to first 20 strings
-            
-        binary_insights[filename] = insights
+    carved_files = list(carve_dir.glob("*.dmp"))
+    if carved_files:
+        broadcast_log(f"Performing deep enrichment on {len(carved_files)} binaries...")
+        for binary in carved_files:
+            insights = {"capa": [], "floss": []}
+            # Capa
+            cres = subprocess.run(["capa", "-j", str(binary)], capture_output=True, text=True, timeout=120)
+            if cres.returncode == 0:
+                try:
+                    data = json.loads(cres.stdout)
+                    for rule in data.get("rules", {}).values():
+                        attck = rule.get("meta", {}).get("att&ck", [])
+                        if attck: insights["capa"].extend([f"{a['id']} - {a['capability']}" for a in attck])
+                except: pass
+            # FLOSS
+            fres = subprocess.run(["floss", str(binary), "--no-static-strings"], capture_output=True, text=True, timeout=120)
+            if fres.returncode == 0:
+                insights["floss"] = [l.strip() for l in fres.stdout.split("\n") if len(l.strip()) > 8][:10]
+            binary_insights[binary.name] = insights
 
-    # 4. Threat Scoring & Ingestion
-    self.update_state(state='PROGRESS', meta={'step': 'Neo4j Ingestion & Scoring', 'progress': 80})
+    # ── Phase 5: Neo4j Sync & Scoring ─────────────────────────────────────────
+    self.update_state(state='PROGRESS', meta={'step': 'Syncing Graph', 'progress': 80})
+    broadcast_log("Synchronizing execution nodes with Neo4j Graph DB...")
     
-    # Pre-calculating maps for performance
-    malfind_pids = {p.get("PID") for p in telemetry.get("windows.malfind", []) if p.get("PID")}
-    network_pids = {p.get("PID") for p in telemetry.get("windows.netscan", []) if p.get("PID")}
+    pslist_key = f"{detected_os}.pslist"
+    netscan_key = f"{detected_os}.netscan" if detected_os == "windows" else "linux.netstat"
+    malfind_pids = {p.get("PID") for p in telemetry.get(malfind_key, []) if p.get("PID")}
+    network_pids = {p.get("PID") for p in telemetry.get(netscan_key, []) if p.get("PID")}
     
-    # Map PID to rwx count
-    rwx_map = {}
-    for mf in telemetry.get("windows.malfind", []):
-        mpid = mf.get("PID")
-        if mpid:
-            rwx_map[mpid] = rwx_map.get(mpid, 0) + 1
-
-    # Simple PID -> binary mapping (crude approximation for heuristic)
-    def find_insights(pid):
-        for fname, ins in binary_insights.items():
-            if str(pid) in fname: return ins
-        return {"capa": [], "floss": []}
-
     all_scores = []
-    for proc in telemetry.get("windows.pslist", []):
+    for proc in telemetry.get(pslist_key, []):
         pid = proc.get("PID")
         if not pid: continue
         
-        # Binary insights (for strings/capa)
-        insights = find_insights(pid)
+        # Heuristic insights
+        has_carve = any(str(pid) in f.name for f in carved_files)
+        insights = binary_insights.get(next((f.name for f in carved_files if str(pid) in f.name), ""), {"capa": [], "floss": []})
         
-        # Features for AI Engine: [threads, handles, rwx_segments, has_network, has_injection]
         features = {
             "threads": proc.get("Threads", 0),
             "handles": proc.get("Handles", 0),
-            "rwx_segments": rwx_map.get(pid, 0),
+            "rwx_segments": len([p for p in telemetry.get(malfind_key, []) if p.get("PID") == pid]),
             "has_network": pid in network_pids,
-            "has_injection": pid in malfind_pids,
+            "has_injection": pid in malfind_pids or has_carve,
             "ppid": proc.get("PPID", 0),
-            "name": proc.get("ImageFileName", "Unknown"),
+            "name": proc.get("ImageFileName", proc.get("COMM", "Unknown")),
         }
         
-        # Calculate ensemble score (0.0 - 1.0)
-        risk_float = lucy_engine.score_process(features)
-        all_scores.append(risk_float)
-        
-        # Scale for UI (0-100)
-        score_display = risk_float * 100
-        is_mal = risk_float > 0.6
+        score = lucy_engine.score_process(features)
+        all_scores.append(score)
         
         metadata = {
             "SID": str(proc.get("SessionId", "0")),
             "CommandLine": proc.get("CommandLine", ""),
-            "SHAP": float(f"{score_display:.1f}"),
+            "SHAP": float(f"{score * 100:.1f}"),
             "FLOSS": insights["floss"],
             "CAPA": insights["capa"],
-            "Malicious": is_mal
+            "Malicious": score > 0.75
         }
-        
-        neo4j_conn.insert_process(dump_id, pid, proc.get("PPID", 0), proc.get("ImageFileName"), metadata)
+        neo4j_conn.insert_process(dump_id, pid, proc.get("PPID", 0), features["name"], metadata)
 
-    # 5. Network Ingestion
-    for conn in telemetry.get("windows.netscan", []):
+    for conn in telemetry.get(netscan_key, []):
         neo4j_conn.insert_network_connection(
             dump_id, conn.get("PID"),
             conn.get("LocalAddr", "0.0.0.0"), conn.get("LocalPort", 0),
@@ -169,22 +176,9 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             conn.get("Proto", "TCP")
         )
 
-    # 6. Save Case Report
-    case_dir = workspace_path("cases")
-    case_path = case_dir / f"{dump_id}.json"
-    max_score = max(all_scores) if all_scores else 0
-    report = {
-        "dump_id": dump_id,
-        "timestamp": time.time(),
-        "aggregate_risk_score": max_score * 100,
-        "telemetry": telemetry,
-        "binary_insights": binary_insights
-    }
-    with open(case_path, "w") as f:
-        json.dump(report, f, indent=2)
-    broadcast_log(f"Forensic case saved: {case_path}")
-
-    save_session(str(self.request.id), dump_id, "COMPLETED", {"risk_score": max_score * 100})
+    max_risk = max(all_scores) if all_scores else 0
+    save_session(str(self.request.id), dump_id, "COMPLETED", {"risk_score": max_risk * 100})
+    broadcast_log(f"Cyber-Deck Enrichment Complete: {max_risk*100:.1f}% risk detected.")
     
     self.update_state(state='SUCCESS', meta={'progress': 100})
     return {"status": "SUCCESS", "dump_id": dump_id}

@@ -100,6 +100,15 @@ class LucyAIEngine:
         final_score = (lgbm_score * 0.5) + (malconv_score * 0.3) + (graphsage_score * 0.2)
         return float(final_score)
 
+    def get_status(self) -> dict:
+        """Return readiness status of the AI sub-system."""
+        return {
+            "lgbm_ready": LGBM_AVAILABLE,
+            "torch_ready": TORCH_AVAILABLE,
+            "model_loaded": self.lgbm_model is not None,
+            "rule_fallback": not (LGBM_AVAILABLE and self.lgbm_model is not None)
+        }
+
 # Singleton instance
 lucy_engine = LucyAIEngine()
 
