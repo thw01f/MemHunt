@@ -597,7 +597,7 @@ export default function App() {
       <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
         <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, #00ff41 2px, #00ff41 4px)' }}></div>
         <div className="animate-pulse mb-6 relative z-10">
-          <Cpu size={72} className="text-[#00ff41] mx-auto drop-shadow-[0_0_15px_rgba(0,255,65,0.8)]" />
+          <img src="/logo.png" alt="MemHunt Logo" className="w-24 h-24 mx-auto drop-shadow-[0_0_15px_rgba(239,68,68,0.8)]" />
         </div>
         <h1 className="text-4xl font-black tracking-[0.5em] mb-3 drop-shadow-[0_0_10px_rgba(0,255,65,0.6)] relative z-10">MEMHUNT</h1>
         <p className="text-xs tracking-[0.5em] text-[#008f11] font-bold text-center mt-2 relative z-10">
@@ -622,10 +622,10 @@ export default function App() {
                  <Menu size={20} />
              </button>
              <div className="flex items-center gap-2 group cursor-default">
-                <div className="relative">
-                    <ShieldAlert size={22} className="text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.6)] animate-pulse" />
-                    <div className="absolute inset-0 bg-red-500/20 blur-lg rounded-full animate-pulse"></div>
-                </div>
+                 <div className="relative">
+                     <img src="/logo.png" alt="MemHunt" className="w-7 h-7 drop-shadow-[0_0_8px_rgba(239,68,68,0.6)] animate-pulse" />
+                     <div className="absolute inset-0 bg-red-500/20 blur-lg rounded-full animate-pulse"></div>
+                 </div>
                 <div className="flex flex-col">
                     <span className="text-sm font-black text-white tracking-[0.2em] uppercase leading-tight">MemHunt</span>
                     <span className="text-[8px] text-red-500 font-bold uppercase tracking-[0.3em] opacity-80">Malware Analyzer</span>
