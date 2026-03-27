@@ -69,11 +69,15 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     """
     Unified forensic pipeline task.
     """
-    dump_id = os.path.basename(dump_path)
+    dump_path = str(dump_path)
+    dump_basename = os.path.basename(dump_path)
+    # Strip extension so "1774602162_imagery.raw" → "1774602162_imagery"
+    dump_id = os.path.splitext(dump_basename)[0]
     broadcast_log(f"Forensic Extraction Started: {dump_id}")
-    
+
     settings = settings or {"triage": True, "network": True, "stealth": True}
-    carve_dir = workspace_path("dumps") / dump_id / "carves"
+    # Carves live in /app/dumps/carves/<dump_id>/ — never inside the dump file
+    carve_dir = workspace_path("dumps") / "carves" / dump_id
     carve_dir.mkdir(parents=True, exist_ok=True)
     
     # ── Phase 1: OS Recognition ──────────────────────────────────────────────
