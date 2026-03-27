@@ -16,14 +16,9 @@ from fastapi import WebSocket, WebSocketDisconnect
 import asyncio
 import redis.asyncio as aioredis
 from datetime import datetime
-import re
-import urllib.request
 import zipfile
 import io
-import re
-import urllib.request
-import zipfile
-import io
+import redis
 
 app = FastAPI(title="MemHunt Core API", version="2.0.0")
 
@@ -334,6 +329,45 @@ async def get_hex_view(dump_id: str, pid: int):
         })
 
     return {"pid": pid, "name": name, "lines": lines}
+
+# ───────────── System Health Monitor ──────────────────────────────────────────
+
+@app.get("/api/v1/health")
+async def get_health():
+    """
+    Perform deep health checks on all project sub-services.
+    """
+    status = {
+        "backend": "ok",
+        "neo4j": "error",
+        "redis": "error",
+        "worker": "error",
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    # 1. Check Neo4j
+    try:
+        neo4j_conn.driver.verify_connectivity()
+        status["neo4j"] = "ok"
+    except: pass
+    
+    # 2. Check Redis
+    try:
+        r = redis.Redis(host='redis', port=6379, db=0, socket_timeout=1)
+        if r.ping():
+            status["redis"] = "ok"
+    except: pass
+    
+    # 3. Check Celery Worker
+    try:
+        # Ping workers via control interface
+        inspector = celery_app.control.inspect(timeout=1.0)
+        pings = inspector.ping()
+        if pings and len(pings) > 0:
+            status["worker"] = "ok"
+    except: pass
+    
+    return status
 
 # ───────────── IOC / STIX Export ──────────────────────────────────────────────
 

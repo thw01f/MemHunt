@@ -28,6 +28,11 @@ export default function MemHuntDashboard() {
   const [wsConnected, setWsConnected] = useState(false);
   const terminalEndRef = useRef(null);
   
+  // System Health State
+  const [healthOpen, setHealthOpen] = useState(false);
+  const [healthData, setHealthData] = useState(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+
   // Lucy AI Inference Toggles
   const [aiTabular, setAiTabular] = useState(true);
   const [aiMalConv, setAiMalConv] = useState(true);
@@ -259,6 +264,39 @@ export default function MemHuntDashboard() {
   useEffect(() => {
     terminalEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
+
+  // System Health Polling (5s interval when modal is open)
+  useEffect(() => {
+    let interval;
+    if (healthOpen) {
+        const fetchHealth = async () => {
+            const start = Date.now();
+            try {
+                const res = await axios.get(`${API_URL}/api/v1/health`);
+                const latency = Date.now() - start;
+                setHealthData({ ...res.data, latency });
+            } catch (e) {
+                setHealthData({ backend: 'error', neo4j: 'error', redis: 'error', worker: 'error', latency: Date.now() - start });
+            }
+        };
+        fetchHealth();
+        interval = setInterval(fetchHealth, 5000);
+    }
+    return () => clearInterval(interval);
+  }, [healthOpen]);
+
+  // Handle ESC key to close modals
+  useEffect(() => {
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        setHealthOpen(false);
+        setIsMenuOpen(false);
+        setShowCasesModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, []);
 
   // Poll Celery tasks
   useEffect(() => {
@@ -614,6 +652,17 @@ export default function MemHuntDashboard() {
             <Activity size={16} className="text-blue-500"/> Extractor Matrix
           </h2>
           <p className="text-[10px] text-gray-500 mt-1 uppercase tracking-widest">Select plugins for Volatility 3</p>
+          
+          <button 
+            onClick={() => setHealthOpen(true)}
+            className="mt-4 w-full flex items-center justify-between p-2 bg-blue-600/10 hover:bg-blue-600/20 border border-blue-500/30 rounded text-[10px] font-bold text-blue-400 group transition-all"
+          >
+             <div className="flex items-center gap-2">
+                <Activity size={12} className="animate-pulse" />
+                <span>SYS HEALTH</span>
+             </div>
+             <span className="opacity-40 group-hover:opacity-100">DIAGNOSTICS »</span>
+          </button>
         </div>
         
         <div className="p-4 flex-1 overflow-y-auto">
@@ -1088,6 +1137,47 @@ export default function MemHuntDashboard() {
                             ))}
                         </div>
                     )}
+                </div>
+            </div>
+        </div>
+      )}
+
+      {/* SYSTEM HEALTH MODAL */}
+      {healthOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4" onClick={() => setHealthOpen(false)}>
+            <div className="w-full max-w-md bg-[#0D1117] border border-[#30363d] rounded-xl shadow-2xl overflow-hidden p-6 font-mono" onClick={e => e.stopPropagation()}>
+                <div className="flex items-center justify-between mb-6 border-b border-[#30363d] pb-4">
+                    <h3 className="text-blue-500 font-bold flex items-center gap-2 uppercase tracking-widest text-sm">
+                        <Activity size={18} className="animate-pulse" /> System health monitor
+                    </h3>
+                    <button onClick={() => setHealthOpen(false)} className="text-gray-500 hover:text-white transition-colors"><X size={18}/></button>
+                </div>
+
+                <div className="space-y-4">
+                    {[
+                        { id: 'backend', label: 'Backend API', status: healthData?.backend, subtext: `${healthData?.latency || 0}ms Response` },
+                        { id: 'neo4j', label: 'Neo4j Graph DB', status: healthData?.neo4j },
+                        { id: 'redis', label: 'Redis Pub/Sub', status: healthData?.redis },
+                        { id: 'worker', label: 'Celery Worker Pool', status: healthData?.worker },
+                        { id: 'ws', label: 'WebSocket Stream', status: wsConnected ? 'ok' : 'error', subtext: wsConnected ? 'Connected' : 'Disconnected' }
+                    ].map((svc) => (
+                        <div key={svc.id} className="flex items-center justify-between p-3 bg-[#161B22] rounded border border-[#30363d] group hover:border-gray-500 transition-colors">
+                            <div className="flex flex-col">
+                                <span className="text-xs text-gray-300 font-bold uppercase tracking-wider">{svc.label}</span>
+                                <span className="text-[9px] text-gray-600 mt-0.5 font-mono">{svc.subtext || (svc.status === 'ok' ? 'Operational' : 'Unavailable')}</span>
+                            </div>
+                            <div className="flex items-center gap-3">
+                                {svc.status === 'ok' && <span className="text-[9px] text-green-500/50 font-bold uppercase">Ready</span>}
+                                <div className={`w-3 h-3 rounded-full ${svc.status === 'ok' ? 'bg-green-500 animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.6)]' : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]'}`}></div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+
+                <div className="mt-8 flex flex-col items-center gap-2">
+                    <p className="text-[9px] text-gray-600 uppercase tracking-widest">Polling internal services every 5000ms</p>
+                    <div className="w-full bg-[#30363d] h-[1px]"></div>
+                    <p className="text-[8px] text-gray-700 italic">MemHunt Workstation Node: {window.location.hostname}</p>
                 </div>
             </div>
         </div>
