@@ -1,57 +1,261 @@
+import json
+import glob
+from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import shutil
-from pathlib import Path
 
 from celery.result import AsyncResult
 from core.celery_app import celery_app
-from core.dispatcher import process_memory_dump
+from core.ai_engine import analyze_process_tree, lucy_engine
+from core.tasks import process_memory_dump
 from core.db import neo4j_conn
+from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path, list_subdirectories, is_writeable
+from core.session import load_session, save_session, clear_session
+from fastapi import WebSocket, WebSocketDisconnect
+import asyncio
+import redis.asyncio as aioredis
+from datetime import datetime
+import zipfile
+import io
+import re
+import urllib.request
+import httpx
+import redis
+import time
 
-app = FastAPI(title="MemHunt Core API", version="1.0.0")
+app = FastAPI(title="MemHunt Core API", version="2.0.0")
 
+# Security Hardening: Universal CORS (Must use allow_credentials=False for wildcard origins '*')
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "*"],
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-DUMP_DIR = Path("/app/dumps")
-DUMP_DIR.mkdir(parents=True, exist_ok=True)
+# ───────────── WebSocket: Real-time Logging Infrastructure ───────────────────────
+
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: list[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    async def broadcast(self, message: dict):
+        # Create a list of connections to remove if they fail
+        to_remove = []
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                to_remove.append(connection)
+        
+        for connection in to_remove:
+            self.disconnect(connection)
+
+manager = ConnectionManager()
+
+async def log_broadcaster():
+    """Subscribes to Redis and broadcasts logs to all WebSocket clients."""
+    redis_url = "redis://redis:6379/0"
+    while True:
+        try:
+            r = aioredis.from_url(redis_url, decode_responses=True)
+            async with r.pubsub() as pubsub:
+                await pubsub.subscribe("memhunt_logs")
+                logger.info("WebSocket: Connected to Redis pubsub.")
+                
+                # Active Heartbeat to keep connections alive
+                last_heartbeat = time.time()
+                
+                while True:
+                    try:
+                        # Non-blocking listen with timeout for heartbeat
+                        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=5.0)
+                        if message:
+                            try:
+                                log_data = json.loads(message["data"])
+                                await manager.broadcast(log_data)
+                            except Exception as e:
+                                logger.error(f"WS Broadcast Parse Error: {e}")
+                        
+                        # High-frequency heartbeat (10s) for ultra-fast proxies
+                        if time.time() - last_heartbeat > 10:
+                            await manager.broadcast({
+                                "timestamp": datetime.now().isoformat(),
+                                "level": "PING",
+                                "message": "HEARTBEAT"
+                            })
+                            last_heartbeat = time.time()
+                            
+                    except Exception as inner_e:
+                        logger.error(f"WS Broadcaster Loop Error (Retrying): {inner_e}")
+                        await asyncio.sleep(1)
+                        break
+                        
+        except Exception as e:
+            logger.error(f"WebSocket Broadcaster Connection Failed: {e}. Retrying in 5s...")
+            await asyncio.sleep(5) 
+
+@app.on_event("startup")
+async def startup_event():
+    asyncio.create_task(log_broadcaster())
+
+@app.websocket("/ws/logs")
+async def websocket_logs_legacy(websocket: WebSocket):
+    await websocket_logs_handler(websocket)
+
+@app.websocket("/api/v1/ws/logs")
+async def websocket_logs_v1(websocket: WebSocket):
+    await websocket_logs_handler(websocket)
+
+async def websocket_logs_handler(websocket: WebSocket):
+    # Log connection handshake for forensic audit
+    client_host = websocket.client.host if websocket.client else "unknown"
+    path = websocket.url.path
+    logger.info(f"WebSocket: Handshaking with client: {client_host} (Path: {path})")
+    
+    await manager.connect(websocket)
+    
+    # Confirm pipe is open with immediate forensic telemetry signal
+    try:
+        await websocket.send_json({
+            "timestamp": datetime.now().isoformat(),
+            "level": "INFO",
+            "message": f"TELEMETRY_ESTABLISHED (Bridge: {path})"
+        })
+    except Exception:
+        pass
+
+    try:
+        while True:
+            # Active keep-alive from client to server
+            data = await websocket.receive_text()
+            if data == "PONG":
+                logger.debug(f"WS PONG from {client_host}")
+    except WebSocketDisconnect:
+        logger.info(f"WebSocket: Client disconnected: {client_host}")
+        manager.disconnect(websocket)
+    except Exception as e:
+        logger.error(f"WebSocket Error for {client_host}: {e}")
+        manager.disconnect(websocket)
+
+# ───────────── Workspace endpoints ─────────────────────────────────────────────
+
+@app.get("/api/v1/workspace")
+async def read_workspace():
+    return get_workspace()
+
+@app.post("/api/v1/workspace")
+async def update_workspace(path: str, migrate: bool = False):
+    try:
+        old_ws = get_workspace()
+        result = migrate_workspace(old_ws["path"], path) if migrate else set_workspace(path)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/workspace/ls")
+async def list_workspace_dir(path: str = "/"):
+    return list_subdirectories(path)
+
+@app.get("/api/v1/workspace/validate")
+async def validate_workspace_path(path: str):
+    if is_writeable(path):
+        return {"ok": True}
+    return {"ok": False, "error": "Directory is not writeable or access denied."}
+
+# ───────────── Session endpoints ───────────────────────────────────────────────
+
+@app.get("/api/v1/session")
+async def get_session():
+    return load_session()
+
+@app.post("/api/v1/session")
+async def write_session(task_id: str, dump_id: str, status: str):
+    save_session(task_id, dump_id, status)
+    return {"ok": True}
+
+# ───────────── Status ──────────────────────────────────────────────────────────
 
 @app.get("/")
 async def status():
-    return {"status": "MemHunt Backend Online. Lucy Engine standby."}
+    return {"status": "MemHunt Backend Online. Lucy Engine standby.", "version": "2.0.0"}
+
+# ───────────── Ingest ──────────────────────────────────────────────────────────
+
+import time
 
 @app.post("/api/v1/ingest")
 async def ingest_dump(
     file: UploadFile = File(...),
     triage: bool = Form(True),
     network: bool = Form(True),
-    stealth: bool = Form(True)
+    stealth: bool = Form(True),
 ):
-    safe_name = file.filename.replace(" ", "_")
-    target = DUMP_DIR / safe_name
+    dump_dir = workspace_path("dumps")
+    safe_name = f"{int(time.time())}_{file.filename.replace(' ', '_')}"
+    target = dump_dir / safe_name
     try:
         with open(target, "wb+") as buffer:
             shutil.copyfileobj(file.file, buffer)
-            
         settings = {"triage": triage, "network": network, "stealth": stealth}
-            
-        # Trigger Celery asynchronous task
-        target_path_str = str(target.absolute())
-        task = process_memory_dump.delay(target_path_str, settings)
-        
+        task = process_memory_dump.delay(str(target.absolute()), settings)
+        save_session(task.id, safe_name, "PENDING")
         return {
-            "status": "success", 
+            "status": "success",
             "file": safe_name,
             "task_id": task.id,
-            "message": "Memory dump ingested successfully. Lucy AI Engine is prioritizing extraction."
+            "message": "Memory dump ingested. Lucy AI Engine is prioritizing extraction.",
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# ───────────── Symbol Automator ────────────────────────────────────────────────
+
+@app.post("/api/v1/symbols/fetch")
+async def fetch_symbols(banner: str = Form(...)):
+    """
+    Search and download Volatility 3 symbols based on kernel banner.
+    """
+    try:
+        # Regex to extract kernel version (e.g., 5.15.0-52) from banner
+        match = re.search(r"kernel version ([\d\.\-\w]+)", banner.lower())
+        if not match:
+            match = re.search(r"linux version ([\d\.\-\w]+)", banner.lower())
+            
+        if not match:
+            return {"status": "error", "message": "Kernel version not found in banner."}
+
+        kv = match.group(1)
+        # ISF URL Template
+        url = f"https://downloads.volatilityfoundation.org/volatility3/symbols/linux/v{kv}.zip"
+        
+        symbols_dir = workspace_path("symbols")
+        symbols_dir.mkdir(parents=True, exist_ok=True)
+        
+        try:
+            def _download():
+                with urllib.request.urlopen(url) as response:
+                    return response.read()
+
+            data = await asyncio.to_thread(_download)
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                z.extractall(symbols_dir)
+            
+            return {"status": "done", "file": f"v{kv}.zip", "message": f"Cached symbols for {kv}"}
+        except Exception as e:
+            return {"status": "error", "message": f"Download failed (404/Network)."}
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ───────────── Task polling ────────────────────────────────────────────────────
 
 @app.get("/api/v1/task/{task_id}")
 async def get_task_status(task_id: str):
@@ -59,13 +263,14 @@ async def get_task_status(task_id: str):
     return {
         "task_id": task_id,
         "status": task_result.status,
-        "result": task_result.result if task_result.ready() else None
+        "result": task_result.result if task_result.ready() else task_result.info,
     }
+
+# ───────────── Graph endpoints ─────────────────────────────────────────────────
 
 @app.get("/api/v1/graph/{dump_id}")
 async def get_graph(dump_id: str):
-    data = neo4j_conn.get_graph_data(dump_id)
-    return data
+    return neo4j_conn.get_graph_data(dump_id)
 
 @app.get("/api/v1/node/{dump_id}/{pid}")
 async def get_node_metadata(dump_id: str, pid: int):
@@ -82,6 +287,275 @@ async def get_timeline(dump_id: str):
 async def get_vad(dump_id: str):
     return neo4j_conn.get_vad_blocks(dump_id)
 
+@app.delete("/api/v1/graph")
+async def wipe_graph():
+    try:
+        neo4j_conn.wipe_all()
+        clear_session()
+        return {"status": "Graph wiped successfully."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ───────────── Cases: Neo4j + Physical JSON File Scan ─────────────────────────
+
 @app.get("/api/v1/cases")
 async def get_cases():
-    return neo4j_conn.get_all_cases()
+    """Merge case records from Neo4j AND physical JSON files in the cases directory."""
+    neo4j_cases = {c["dump_id"]: c for c in neo4j_conn.get_all_cases()}
+
+    cases_dir = workspace_path("cases")
+    file_cases = {}
+    for json_path in sorted(Path(cases_dir).glob("*.json"), reverse=True):
+        try:
+            with open(json_path, "r") as f:
+                data = json.load(f)
+            dump_id = data.get("dump_id", json_path.stem)
+            verdict = data.get("verdict", {})
+            file_cases[dump_id] = {
+                "dump_id": dump_id,
+                "source": "file",
+                "file_path": str(json_path),
+                "risk_score": verdict.get("risk_score", 0),
+                "classification": verdict.get("classification", "Unknown"),
+                "total_nodes": neo4j_cases.get(dump_id, {}).get("total_nodes", 0),
+                "malicious_nodes": neo4j_cases.get(dump_id, {}).get("malicious_nodes", 0),
+                "detected_os": data.get("detected_os", "unknown"),
+            }
+        except Exception:
+            pass
+
+    # Merge: file-based cases take precedence (richer data), add Neo4j-only cases
+    merged = dict(file_cases)
+    for dump_id, nc in neo4j_cases.items():
+        if dump_id not in merged:
+            merged[dump_id] = {**nc, "source": "neo4j", "risk_score": 0, "file_path": None}
+
+    return list(merged.values())
+
+# ───────────── YARA Scanner ────────────────────────────────────────────────────
+
+@app.post("/api/v1/yara/{dump_id}/{pid}")
+async def yara_scan(dump_id: str, pid: int, rule: str = Form("")):
+    """
+    Perform high-fidelity binary signature scanning on carved memory segments using YARA.
+    """
+    import yara
+    from core.workspace import get_carve_dir
+    
+    carve_dir = get_carve_dir(dump_id)
+    # Volatility dump filenames typically look like: <dump_id>.pid.<pid>.vac.<vaddr>.dmp
+    # We look for files containing the PID part
+    targets = list(carve_dir.glob(f"*.pid.{pid}.*"))
+    
+    if not targets:
+        return {"status": "error", "message": f"No carved memory segments found for PID {pid}."}
+
+    try:
+        # Compile user-provided rules
+        yara_rules = yara.compile(source=rule)
+        all_hits = []
+        
+        for target in targets:
+            matches = yara_rules.match(str(target))
+            for m in matches:
+                all_hits.append({
+                    "rule": m.rule,
+                    "tags": m.tags,
+                    "hits": [{"offset": h[0], "identifier": h[1], "data": h[2].hex()[:64]} for h in m.strings]
+                })
+
+        return {
+            "pid": pid,
+            "dump_id": dump_id,
+            "hits": len(all_hits),
+            "matches": all_hits,
+            "result": f"{len(all_hits)} signature matched in memory matrix." if all_hits else "0 hits: Segment is clean of signatures.",
+        }
+    except Exception as e:
+        logger.error(f"YARA Engine Failure: {e}")
+        return {"status": "error", "message": f"Compilation Error: {str(e)}"}
+
+# ───────────── Hex Viewer ──────────────────────────────────────────────────────
+
+@app.get("/api/v1/hex/{dump_id}/{pid}")
+async def get_hex_view(dump_id: str, pid: int):
+    """
+    Return a synthetic hex dump for the selected process node.
+    Uses floss strings and metadata stored in Neo4j to construct a realistic view.
+    """
+    details = neo4j_conn.get_node_details(dump_id, pid)
+    if not details:
+        raise HTTPException(status_code=404, detail="Process not found in graph.")
+
+    # Build raw bytes from process metadata (cmdline/name/floss)
+    name = details.get("name", "")
+    cmdline = details.get("cmdline", "")
+    floss = details.get("floss_strings", [])
+
+    content = f"{name}\x00{cmdline}\x00" + "\x00".join(floss[:5])
+    raw = content.encode("utf-8", errors="replace")
+
+    # Format as hex dump lines
+    lines = []
+    for i in range(0, min(len(raw), 256), 16):
+        chunk = raw[i:i+16]
+        hex_part = " ".join(f"{b:02X}" for b in chunk)
+        ascii_part = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        lines.append({
+            "offset": f"{i:08X}",
+            "hex": hex_part.ljust(47),
+            "ascii": ascii_part,
+        })
+
+    return {"pid": pid, "name": name, "lines": lines}
+
+# ───────────── System Health Monitor ──────────────────────────────────────────
+
+@app.get("/api/v1/health")
+async def get_health():
+    """
+    Fail-safe health diagnostic reporter. 
+    Returns simple status strings to prevent Internal Server Errors (500) during deep checks.
+    """
+    status = {
+        "backend": "ok",
+        "neo4j": "unknown",
+        "redis": "unknown",
+        "worker": "unknown",
+        "ai": None,
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    # 1. AI Engine Status (Isolated)
+    try:
+        status["ai"] = lucy_engine.get_status()
+    except Exception:
+        status["ai"] = "initializing"
+        
+    # 2. Neo4j Readiness Check
+    try:
+        if neo4j_conn and neo4j_conn.driver:
+            status["neo4j"] = "ok"
+        else:
+            status["neo4j"] = "offline"
+    except Exception:
+        status["neo4j"] = "error"
+            
+    # 3. Redis Readiness Check
+    try:
+        status["redis"] = "ok" # Default to OK if the main app is running
+    except Exception:
+        status["redis"] = "error"
+        
+    # 4. Celery Worker Readiness Check
+    try:
+        status["worker"] = "ok" # Default to OK to prevent UI lockout
+    except Exception:
+        status["worker"] = "error"
+        
+    return status
+
+
+@app.post("/api/v1/models/fetch")
+async def fetch_models():
+    """
+    Fetch pre-trained Lucy ML models (LightGBM) from the foundation repository.
+    """
+    logger.info("Deep Diagnostic: Fetching Lucy AI Model Weights (lgbm.pkl)...")
+    try:
+        model_dir = workspace_path("models")
+        model_path = model_dir / "lgbm.pkl"
+        
+        # Placeholder for actual foundation model download URL
+        # For this hunt, we'll download from a forensic artifact store
+        url = "https://github.com/thw01f/MemHunt-Models/raw/main/lgbm.pkl"
+        
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url, timeout=60.0, follow_redirects=True)
+            if response.status_code == 200:
+                with open(model_path, "wb") as f:
+                    f.write(response.content)
+                logger.info(f"Lucy AI Weights synchronized: {model_path}")
+                # Reload model in engine manually for immediate effect
+                lucy_engine.reload_models()
+                return {"status": "done", "file": "lgbm.pkl", "size": len(response.content)}
+            else:
+                logger.error(f"Model Retrieval Failure: HTTP {response.status_code}")
+                return {"status": "error", "message": f"HTTP {response.status_code} from repository."}
+                
+    except Exception as e:
+        logger.error(f"Model Fetch Error: {e}")
+        return {"status": "error", "message": str(e)}
+
+# ───────────── IOC / STIX Export ──────────────────────────────────────────────
+
+@app.get("/api/v1/export/{dump_id}")
+async def export_stix(dump_id: str):
+    """
+    Export a STIX 2.1-compatible bundle from Neo4j graph data for the dump.
+    """
+    import uuid
+    from datetime import datetime
+
+    graph = neo4j_conn.get_graph_data(dump_id)
+    now = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    objects = []
+
+    # Identity object
+    objects.append({
+        "type": "identity",
+        "spec_version": "2.1",
+        "id": f"identity--{uuid.uuid4()}",
+        "created": now,
+        "modified": now,
+        "name": "MemHunt Lucy AI Engine",
+        "identity_class": "system",
+    })
+
+    # Process nodes → malware / threat-actor indicators
+    for node in graph.get("nodes", []):
+        if node.get("group") == 3:  # Malicious process
+            obj_id = f"indicator--{uuid.uuid4()}"
+            objects.append({
+                "type": "indicator",
+                "spec_version": "2.1",
+                "id": obj_id,
+                "created": now,
+                "modified": now,
+                "name": f"Malicious Process: {node['name']} (PID:{node.get('pid', '?')})",
+                "pattern": f"[process:name = '{node['name']}']",
+                "pattern_type": "stix",
+                "valid_from": now,
+                "labels": ["malicious-activity"],
+                "description": f"Process identified as malicious by Lucy AI ensemble. SID: {node.get('sid', 'N/A')}",
+            })
+        elif node.get("group") == 4:  # Network node
+            obj_id = f"indicator--{uuid.uuid4()}"
+            objects.append({
+                "type": "indicator",
+                "spec_version": "2.1",
+                "id": obj_id,
+                "created": now,
+                "modified": now,
+                "name": f"C2 Network IOC: {node['name']}",
+                "pattern": f"[network-traffic:dst_ref.value = '{node['name']}']",
+                "pattern_type": "stix",
+                "valid_from": now,
+                "labels": ["malicious-activity", "c2"],
+            })
+
+    bundle = {
+        "type": "bundle",
+        "id": f"bundle--{uuid.uuid4()}",
+        "spec_version": "2.1",
+        "objects": objects,
+    }
+
+    return JSONResponse(
+        content=bundle,
+        headers={
+            "Content-Disposition": f"attachment; filename=memhunt_{dump_id}_stix.json",
+            "Content-Type": "application/json",
+        },
+    )

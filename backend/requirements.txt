@@ -10,3 +10,6 @@ torch
 neo4j
 celery
 redis
+httpx
+pandas
+yara-python
