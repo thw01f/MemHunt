@@ -662,8 +662,8 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
-      <div className="absolute bottom-2 right-4 text-[10px] font-bold text-green-900 border border-green-900/30 bg-[#000000]/50 px-2 py-1 rounded z-50 pointer-events-none tracking-widest backdrop-blur-sm">
-        // CREATED_BY.w01f
+      <div className="absolute bottom-2 right-4 text-xs font-black text-red-600 border border-red-600/30 bg-[#000000]/50 px-3 py-1.5 rounded z-50 pointer-events-none tracking-[0.4em] backdrop-blur-sm">
+        // CREATED BY w01f
       </div>
 
       {/* TOP NAVIGATION BAR */}
