@@ -102,3 +102,47 @@ def workspace_path(subdir: str = None) -> Path:
         p.mkdir(parents=True, exist_ok=True)
         return p
     return base
+
+
+def list_subdirectories(path_str: str) -> list:
+    """List subdirectories of a given path for exploration."""
+    try:
+        path = Path(path_str)
+        if not path.exists() or not path.is_dir():
+            return []
+
+        # Avoid sensitive paths
+        restricted = ["/proc", "/sys", "/dev", "/boot", "/etc", "/usr"]
+        if any(str(path).startswith(r) for r in restricted) and str(path) != "/":
+            return []
+
+        dirs = []
+        for d in path.iterdir():
+            try:
+                if d.is_dir() and not d.name.startswith("."):
+                    dirs.append({"name": d.name, "path": str(d)})
+            except PermissionError:
+                continue
+        return sorted(dirs, key=lambda x: x["name"].lower())
+    except Exception as e:
+        logger.error(f"Directory listing failed for {path_str}: {e}")
+        return []
+
+
+def is_writeable(path_str: str) -> bool:
+    """Check if the backend can write to a proposed workspace path."""
+    try:
+        path = Path(path_str)
+        # Ensure it exists or we can create it
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+
+        # Test write permission
+        test_file = path / f".mh_test_{os.getpid()}"
+        with open(test_file, "w") as f:
+            f.write("memhunt_write_test")
+        test_file.unlink()
+        return True
+    except Exception as e:
+        logger.warning(f"Workspace path {path_str} is NOT writable: {e}")
+        return False
