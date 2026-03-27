@@ -48,7 +48,10 @@ export default function App() {
   const [modelStatus, setModelStatus] = useState("");
 
   const graphContainerRef = useRef(null); // Dynamic graph sizing
-  const [graphDimensions, setGraphDimensions] = useState({ width: 800, height: 600 });
+  const [graphDimensions, setGraphDimensions] = useState({ 
+    width: window.innerWidth - 700, // Reasonable default for sidebars
+    height: window.innerHeight - 200 
+  });
 
   const addLog = (msg) => setLogs(prev => [...prev, `> ${msg}`]);
 
@@ -66,16 +69,23 @@ export default function App() {
         }
     };
     window.addEventListener('resize', handleResize);
-    const ro = new ResizeObserver(handleResize);
+    const ro = new ResizeObserver(() => {
+        if (graphContainerRef.current) handleResize();
+    });
+
     if (graphContainerRef.current) {
         ro.observe(graphContainerRef.current);
-        handleResize(); // Initial call
+        // Staggered sync for absolute stabilization across flex re-calc
+        handleResize();
+        setTimeout(handleResize, 50);
+        setTimeout(handleResize, 150);
+        setTimeout(handleResize, 500);
     }
     return () => {
         window.removeEventListener('resize', handleResize);
         ro.disconnect();
     };
-  }, []);
+  }, [activeTab]);
 
   // ── Boot: Load workspace config + restore last session ──────────────
   useEffect(() => {
@@ -933,7 +943,7 @@ export default function App() {
                 graphData={filteredGraphData}
                 width={graphDimensions.width}
                 height={graphDimensions.height}
-                nodeRelSize={6}
+                nodeRelSize={7}
                 
                 // Obsidian Logic: Dimmest base colors, brightest highlights
                 nodeColor={n => {
@@ -955,7 +965,7 @@ export default function App() {
                 linkDirectionalParticles={l => highlightLinks.has(l) ? 4 : 0}
                 linkDirectionalParticleWidth={2}
                 
-                backgroundColor="#0a0a0a"
+                backgroundColor="#000000"
                 onNodeClick={handleNodeClick}
                 onNodeHover={handleNodeHover}
                 onNodeDrag={handleNodeHover}
