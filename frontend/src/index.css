@@ -59,3 +59,14 @@ code, pre, .font-mono {
 ::-webkit-scrollbar-thumb:hover {
   background: #484f58;
 }
+
+/* Forensic Rotation for Loading */
+@keyframes forensic-spin {
+  0% { transform: rotate(0deg); filter: hue-rotate(0deg) drop-shadow(0 0 10px rgba(239, 68, 68, 0.7)); }
+  50% { filter: hue-rotate(15deg) drop-shadow(0 0 25px rgba(239, 68, 68, 0.9)); }
+  100% { transform: rotate(360deg); filter: hue-rotate(0deg) drop-shadow(0 0 10px rgba(239, 68, 68, 0.7)); }
+}
+
+.animate-forensic-spin {
+  animation: forensic-spin 4s linear infinite;
+}

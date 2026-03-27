@@ -686,8 +686,8 @@ export default function App() {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
         <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, #00ff41 2px, #00ff41 4px)' }}></div>
-        <div className="animate-pulse mb-8 relative z-10">
-          <img src="/logo.png" alt="MemHunt Logo" className="w-32 h-32 mx-auto drop-shadow-[0_0_20px_rgba(239,68,68,0.9)]" />
+        <div className="mb-8 relative z-10 transition-all duration-1000">
+          <img src="/logo.png" alt="MemHunt Logo" className="w-32 h-32 mx-auto animate-forensic-spin" />
         </div>
         <h1 className="text-6xl font-black tracking-[0.5em] mb-4 drop-shadow-[0_0_15px_rgba(0,255,65,0.7)] relative z-10">MEMHUNT</h1>
         <p className="text-lg tracking-[0.6em] text-[#008f11] font-black text-center mt-4 relative z-10">
@@ -712,8 +712,8 @@ export default function App() {
           </button>
           <div className="flex items-center gap-3 group cursor-default">
             <div className="relative">
-              <img src="/logo.png" alt="MemHunt" className="w-9 h-9 drop-shadow-[0_0_10px_rgba(239,68,68,0.7)] animate-pulse" />
-              <div className="absolute inset-0 bg-red-500/20 blur-xl rounded-full animate-pulse"></div>
+              <img src="/logo.png" alt="MemHunt" className="w-9 h-9 animate-forensic-spin" />
+              <div className="absolute inset-0 bg-red-500/10 blur-xl rounded-full animate-pulse"></div>
             </div>
             <div className="flex flex-col">
               <span className="text-lg font-black text-white tracking-[0.2em] uppercase leading-tight">MemHunt</span>
@@ -957,21 +957,23 @@ export default function App() {
             <button
               onClick={handleSymbolFetch}
               disabled={symbolLoading || osDetails.includes("AWAITING")}
-              className={`w-full mb-2 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${symbolLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50 animate-pulse' :
+              className={`w-full mb-2 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${symbolLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50' :
                 'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
                 }`}
             >
-              <Clock size={14} /> {symbolLoading ? (symbolStatus || "Fetching...") : "Auto-Fetch Kernel Symbols"}
+              {symbolLoading ? <img src="/logo.png" className="w-4 h-4 animate-forensic-spin" alt="Loading" /> : <Clock size={14} />} 
+              {symbolLoading ? (symbolStatus || "Fetching...") : "Auto-Fetch Kernel Symbols"}
             </button>
 
             <button
               onClick={handleModelFetch}
               disabled={modelLoading}
-              className={`w-full mb-6 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${modelLoading ? 'bg-purple-900/20 text-purple-400 border-purple-500/50 animate-pulse' :
+              className={`w-full mb-6 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${modelLoading ? 'bg-purple-900/20 text-purple-400 border-purple-500/50' :
                 'bg-purple-600/10 text-purple-500 border-purple-600/30 hover:bg-purple-600 hover:text-white'
                 }`}
             >
-              <Database size={14} /> {modelLoading ? (modelStatus || "Syncing...") : "Synchronize Lucy ML Weights"}
+              {modelLoading ? <img src="/logo.png" className="w-4 h-4 animate-forensic-spin" alt="Loading" /> : <Database size={14} />} 
+              {modelLoading ? (modelStatus || "Syncing...") : "Synchronize Lucy ML Weights"}
             </button>
 
             <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Hunt Profiles (Volatility 3)</h2>
@@ -1423,7 +1425,8 @@ export default function App() {
               <button
                 onClick={handleYaraScan}
                 disabled={!selectedNode || yaraScanning}
-                className="w-full mt-2 bg-[#161b22] hover:bg-[#30363d] text-[10px] uppercase font-black py-2 rounded border border-[#30363d] transition-all hover:border-cyan-500/50 text-white disabled:opacity-50 disabled:cursor-not-allowed">
+                className="w-full mt-2 bg-[#161b22] hover:bg-[#30363d] text-[10px] uppercase font-black py-2 rounded border border-[#30363d] transition-all hover:border-cyan-500/50 text-white disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+                {yaraScanning && <img src="/logo.png" className="w-3 h-3 animate-forensic-spin" alt="Loading" />}
                 {yaraScanning ? "STIRRING THE MATRIX..." : "EXECUTE MEMORY SCAN"}
               </button>
             </div>
