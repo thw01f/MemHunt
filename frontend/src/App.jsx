@@ -740,7 +740,7 @@ export default function App() {
                 onClick={() => setPluginTriage(!pluginTriage)} 
                 className={`w-10 h-5 flex items-center rounded-full p-1 cursor-pointer transition-all duration-300 shadow-inner ${pluginTriage ? 'bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.3)]' : 'bg-[#30363d]'}`}
               >
-                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginTriage ? 'translate-x-[1.375rem]' : 'translate-x-0'}`} />
+                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginTriage ? 'translate-x-[1.375rem]' : 'translate-x-0'}`}></div>
               </div>
             </div>
             <p className="text-[10px] text-gray-500">pslist, pstree, psscan</p>
@@ -754,7 +754,7 @@ export default function App() {
                 onClick={() => setPluginNetwork(!pluginNetwork)} 
                 className={`w-10 h-5 flex items-center rounded-full p-1 cursor-pointer transition-all duration-300 shadow-inner ${pluginNetwork ? 'bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.3)]' : 'bg-[#30363d]'}`}
               >
-                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginNetwork ? 'translate-x-[1.375rem]' : 'translate-x-0'}`} />
+                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginNetwork ? 'translate-x-[1.375rem]' : 'translate-x-0'}`}></div>
               </div>
             </div>
             <p className="text-[10px] text-gray-500">netscan, sockscan</p>
@@ -768,7 +768,7 @@ export default function App() {
                 onClick={() => setPluginStealth(!pluginStealth)} 
                 className={`w-10 h-5 flex items-center rounded-full p-1 cursor-pointer transition-all duration-300 shadow-inner ${pluginStealth ? 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.3)]' : 'bg-[#30363d]'}`}
               >
-                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginStealth ? 'translate-x-[1.375rem]' : 'translate-x-0'}`} />
+                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginStealth ? 'translate-x-[1.375rem]' : 'translate-x-0'}`}></div>
               </div>
             </div>
             <p className="text-[10px] text-gray-500">malfind, hollowfind, ldrmodules</p>

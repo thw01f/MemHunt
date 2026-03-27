@@ -353,23 +353,27 @@ async def get_health():
     try:
         neo4j_conn.driver.verify_connectivity()
         status["neo4j"] = "ok"
-    except: pass
+    except Exception as e:
+        logger.debug(f"Health Check: Neo4j Offline — {e}")
     
     # 2. Check Redis
     try:
-        r = redis.Redis(host='redis', port=6379, db=0, socket_timeout=1)
+        r = redis.Redis(host='redis', port=6379, db=0, socket_timeout=0.5)
         if r.ping():
             status["redis"] = "ok"
-    except: pass
+    except Exception as e:
+        logger.debug(f"Health Check: Redis Offline — {e}")
     
     # 3. Check Celery Worker
     try:
-        # Ping workers via control interface
+        # Ping workers via control interface with 1s hard limit
         inspector = celery_app.control.inspect(timeout=1.0)
         pings = inspector.ping()
         if pings and len(pings) > 0:
             status["worker"] = "ok"
-    except: pass
+            logger.debug(f"Health Check: {len(pings)} workers ready.")
+    except Exception as e:
+        logger.debug(f"Health Check: Worker Unreachable — {e}")
     
     return status
 
