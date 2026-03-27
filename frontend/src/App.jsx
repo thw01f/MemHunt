@@ -27,6 +27,15 @@ export default function MemHuntDashboard() {
   const [logs, setLogs] = useState([]);
   const [wsConnected, setWsConnected] = useState(false);
   const terminalEndRef = useRef(null);
+  
+  // Lucy AI Inference Toggles
+  const [aiTabular, setAiTabular] = useState(true);
+  const [aiMalConv, setAiMalConv] = useState(true);
+  const [aiRelational, setAiRelational] = useState(true);
+
+  const [symbolLoading, setSymbolLoading] = useState(false);
+  const [symbolStatus, setSymbolStatus] = useState(null);
+
   const graphContainerRef = useRef(null); // Dynamic graph sizing
   const [graphDimensions, setGraphDimensions] = useState({ width: 800, height: 600 });
 
@@ -165,7 +174,7 @@ export default function MemHuntDashboard() {
 
   const [timeline, setTimeline] = useState([]);
   const [vadBlocks, setVadBlocks] = useState([]);
-  const [osDetails, setOsDetails] = useState("UNVERIFIED");
+  const [osDetails, setOsDetails] = useState("AWAITING DUMP...");
   const [showCasesModal, setShowCasesModal] = useState(false);
   const [cases, setCases] = useState([]);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -438,6 +447,35 @@ export default function MemHuntDashboard() {
     } catch (e) { addLog(`ERROR: STIX export failed — ${e.message}`); }
   };
 
+  const handleSymbolFetch = async () => {
+    if (!status.includes("SUCCESS") && !file) {
+        addLog("ERROR: No detected OS banner found. Analyze a dump first.");
+        return;
+    }
+    setSymbolLoading(true);
+    setSymbolStatus("Searching Foundation Repository...");
+    addLog(`Symbol Automator: Fetching symbols for ${osDetails}...`);
+    
+    try {
+        const formData = new FormData();
+        formData.append('banner', osDetails);
+        const res = await axios.post(`${API_URL}/api/v1/symbols/fetch`, formData);
+        
+        if (res.data.status === 'done') {
+            setSymbolStatus("Symbols Ready");
+            addLog(`SUCCESS: ${res.data.message}`);
+        } else {
+            setSymbolStatus("Fetch Failed");
+            addLog(`ERROR: ${res.data.message}`);
+        }
+    } catch (e) {
+        setSymbolStatus("Error");
+        addLog(`ERROR: Symbol Automator failed to connect to backend.`);
+    } finally {
+        setTimeout(() => setSymbolLoading(false), 2000);
+    }
+  };
+
   if (booting) {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
@@ -516,21 +554,23 @@ export default function MemHuntDashboard() {
                  
                  <div className="border-t border-[#30363d] pt-4">
                      <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">AI Inference Framework</label>
-                     <p className="text-[10px] text-gray-500 mb-3 leading-relaxed">Toggle backend AI sub-engines running inside Celery Workers.</p>
-                     <div className="space-y-3 bg-[#000000]/50 p-4 rounded-xl border border-white/5 backdrop-blur-md">
-                         {[
-                           { label: 'LightGBM Tabular', state: true },
-                           { label: 'MalConv Convolution', state: true },
-                           { label: 'GraphSAGE Relational', state: true }
-                         ].map((item, i) => (
-                           <div key={i} className="flex items-center justify-between">
-                               <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">{item.label}</span>
-                               <div className="w-8 h-4 bg-blue-600 rounded-full flex items-center justify-end p-1 cursor-not-allowed opacity-50">
-                                   <div className="w-2.5 h-2.5 bg-white rounded-full"></div>
-                               </div>
-                           </div>
-                         ))}
-                     </div>
+                                    <div className="space-y-3 bg-[#000000]/50 p-4 rounded-xl border border-white/5 backdrop-blur-md">
+                          {[
+                            { label: 'LightGBM Tabular', state: aiTabular, setter: setAiTabular, color: 'bg-green-500' },
+                            { label: 'MalConv Convolution', state: aiMalConv, setter: setAiMalConv, color: 'bg-blue-500' },
+                            { label: 'GraphSAGE Relational', state: aiRelational, setter: setAiRelational, color: 'bg-purple-500' }
+                          ].map((item, i) => (
+                            <div key={i} className="flex items-center justify-between">
+                                <span className={`text-[10px] font-bold uppercase tracking-widest ${item.state ? 'text-gray-200' : 'text-gray-600'}`}>{item.label}</span>
+                                <div 
+                                    onClick={() => item.setter(!item.state)}
+                                    className={`w-8 h-4 rounded-full flex items-center p-1 cursor-pointer transition-all ${item.state ? item.color : 'bg-[#30363d]'}`}
+                                >
+                                    <div className={`w-2.5 h-2.5 bg-white rounded-full shadow-lg transform transition-transform ${item.state ? 'translate-x-3.5' : 'translate-x-0'}`}></div>
+                                </div>
+                            </div>
+                          ))}
+                      </div>
                  </div>
                  
                  <div className="border-t border-[#30363d] pt-4">
@@ -592,6 +632,17 @@ export default function MemHuntDashboard() {
                 <input type="file" className="hidden" accept=".raw,.vmem,.img,.json" onChange={(e) => setFile(e.target.files[0])} />
             </label>
           </div>
+
+          <button 
+            onClick={handleSymbolFetch}
+            disabled={symbolLoading || osDetails.includes("AWAITING")}
+            className={`w-full mb-6 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${
+                symbolLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50 animate-pulse' : 
+                'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
+            }`}
+          >
+            <Clock size={14}/> {symbolLoading ? (symbolStatus || "Fetching...") : "Auto-Fetch Kernel Symbols"}
+          </button>
 
           <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Hunt Profiles (Volatility 3)</h2>
           

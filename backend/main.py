@@ -16,6 +16,14 @@ from fastapi import WebSocket, WebSocketDisconnect
 import asyncio
 import redis.asyncio as aioredis
 from datetime import datetime
+import re
+import urllib.request
+import zipfile
+import io
+import re
+import urllib.request
+import zipfile
+import io
 
 app = FastAPI(title="MemHunt Core API", version="2.0.0")
 
@@ -143,6 +151,45 @@ async def ingest_dump(
             "task_id": task.id,
             "message": "Memory dump ingested. Lucy AI Engine is prioritizing extraction.",
         }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ───────────── Symbol Automator ────────────────────────────────────────────────
+
+@app.post("/api/v1/symbols/fetch")
+async def fetch_symbols(banner: str = Form(...)):
+    """
+    Search and download Volatility 3 symbols based on kernel banner.
+    """
+    try:
+        # Regex to extract kernel version (e.g., 5.15.0-52) from banner
+        match = re.search(r"kernel version ([\d\.\-\w]+)", banner.lower())
+        if not match:
+            match = re.search(r"linux version ([\d\.\-\w]+)", banner.lower())
+            
+        if not match:
+            return {"status": "error", "message": "Kernel version not found in banner."}
+
+        kv = match.group(1)
+        # ISF URL Template
+        url = f"https://downloads.volatilityfoundation.org/volatility3/symbols/linux/v{kv}.zip"
+        
+        symbols_dir = workspace_path("symbols")
+        symbols_dir.mkdir(parents=True, exist_ok=True)
+        
+        try:
+            def _download():
+                with urllib.request.urlopen(url) as response:
+                    return response.read()
+
+            data = await asyncio.to_thread(_download)
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                z.extractall(symbols_dir)
+            
+            return {"status": "done", "file": f"v{kv}.zip", "message": f"Cached symbols for {kv}"}
+        except Exception as e:
+            return {"status": "error", "message": f"Download failed (404/Network)."}
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
