@@ -647,13 +647,13 @@ export default function App() {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
         <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, #00ff41 2px, #00ff41 4px)' }}></div>
-        <div className="animate-pulse mb-6 relative z-10">
-          <img src="/logo.png" alt="MemHunt Logo" className="w-24 h-24 mx-auto drop-shadow-[0_0_15px_rgba(239,68,68,0.8)]" />
+        <div className="animate-pulse mb-8 relative z-10">
+          <img src="/logo.png" alt="MemHunt Logo" className="w-32 h-32 mx-auto drop-shadow-[0_0_20px_rgba(239,68,68,0.9)]" />
         </div>
-        <h1 className="text-4xl font-black tracking-[0.5em] mb-3 drop-shadow-[0_0_10px_rgba(0,255,65,0.6)] relative z-10">MEMHUNT</h1>
-        <p className="text-xs tracking-[0.5em] text-[#008f11] font-bold text-center mt-2 relative z-10">
+        <h1 className="text-6xl font-black tracking-[0.5em] mb-4 drop-shadow-[0_0_15px_rgba(0,255,65,0.7)] relative z-10">MEMHUNT</h1>
+        <p className="text-lg tracking-[0.6em] text-[#008f11] font-black text-center mt-4 relative z-10">
           CREATED BY w01f <br /><br />
-          <span className="text-[#00ff41] bg-[#008f11]/20 px-4 py-1 rounded border border-[#008f11] animate-pulse">SYSTEM ROOT ENABLED</span>
+          <span className="text-xs text-[#00ff41] bg-[#008f11]/20 px-6 py-2 rounded border border-[#008f11] animate-pulse">SYSTEM ROOT ENABLED</span>
         </p>
         <div className="mt-16 text-[10px] text-[#008f11] font-bold tracking-widest relative z-10">LOADING FORENSIC MATRIX...</div>
       </div>
@@ -672,14 +672,14 @@ export default function App() {
           <button onClick={() => setIsMenuOpen(!isMenuOpen)} className={`text-gray-400 hover:text-white transition-colors p-1.5 rounded-md ${isMenuOpen ? 'bg-[#30363d]' : ''}`}>
             <Menu size={20} />
           </button>
-          <div className="flex items-center gap-2 group cursor-default">
+          <div className="flex items-center gap-3 group cursor-default">
             <div className="relative">
-              <img src="/logo.png" alt="MemHunt" className="w-7 h-7 drop-shadow-[0_0_8px_rgba(239,68,68,0.6)] animate-pulse" />
-              <div className="absolute inset-0 bg-red-500/20 blur-lg rounded-full animate-pulse"></div>
+              <img src="/logo.png" alt="MemHunt" className="w-9 h-9 drop-shadow-[0_0_10px_rgba(239,68,68,0.7)] animate-pulse" />
+              <div className="absolute inset-0 bg-red-500/20 blur-xl rounded-full animate-pulse"></div>
             </div>
             <div className="flex flex-col">
-              <span className="text-sm font-black text-white tracking-[0.2em] uppercase leading-tight">MemHunt</span>
-              <span className="text-[8px] text-red-500 font-bold uppercase tracking-[0.3em] opacity-80">Malware Analyzer</span>
+              <span className="text-lg font-black text-white tracking-[0.2em] uppercase leading-tight">MemHunt</span>
+              <span className="text-[9px] text-red-500 font-bold uppercase tracking-[0.3em] opacity-90">Advanced Malware Analyzer</span>
             </div>
           </div>
         </div>
@@ -815,7 +815,7 @@ export default function App() {
               onClick={handleSymbolFetch}
               disabled={symbolLoading || osDetails.includes("AWAITING")}
               className={`w-full mb-2 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${symbolLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50 animate-pulse' :
-                  'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
+                'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
                 }`}
             >
               <Clock size={14} /> {symbolLoading ? (symbolStatus || "Fetching...") : "Auto-Fetch Kernel Symbols"}
@@ -825,7 +825,7 @@ export default function App() {
               onClick={handleModelFetch}
               disabled={modelLoading}
               className={`w-full mb-6 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${modelLoading ? 'bg-purple-900/20 text-purple-400 border-purple-500/50 animate-pulse' :
-                  'bg-purple-600/10 text-purple-500 border-purple-600/30 hover:bg-purple-600 hover:text-white'
+                'bg-purple-600/10 text-purple-500 border-purple-600/30 hover:bg-purple-600 hover:text-white'
                 }`}
             >
               <Database size={14} /> {modelLoading ? (modelStatus || "Syncing...") : "Synchronize Lucy ML Weights"}
@@ -970,13 +970,13 @@ export default function App() {
                     if (n.type === 'Network Socket') return '#bf7af0'; // Protocol Purple
 
                     if (isHighlighted) return '#22c55e'; // Priority 3: Active Focus (Neon Green)
-                    
+
                     // Priority 4: Hierarchy Role (Click-Exclusive Focus or Default View)
                     switch (n.forensicRole) {
-                        case 'ROOT': return '#1dfd60';         // Neon Green (Ancestors)
-                        case 'INTERMEDIATE': return '#6366f1'; // Electric Indigo (Supervisors)
-                        case 'LEAF': return '#94a3b8';         // Muted Steel (Children)
-                        default: return '#d1d5db';             // Standalone / Non-Process
+                      case 'ROOT': return '#1dfd60';         // Neon Green (Ancestors)
+                      case 'INTERMEDIATE': return '#6366f1'; // Electric Indigo (Supervisors)
+                      case 'LEAF': return '#94a3b8';         // Muted Steel (Children)
+                      default: return '#d1d5db';             // Standalone / Non-Process
                     }
                   }}
 
@@ -1012,12 +1012,12 @@ export default function App() {
 
                     // Glow for threats or highlighted nodes
                     if ((isThreat || isHighlighted) && !isDimmed) {
-                        ctx.beginPath();
-                        ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
-                        ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(34, 197, 94, 0.1)';
-                        ctx.fill();
+                      ctx.beginPath();
+                      ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
+                      ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(34, 197, 94, 0.1)';
+                      ctx.fill();
                     }
-                    
+
                     ctx.beginPath();
                     ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
                     ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(34, 197, 94, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
@@ -1161,8 +1161,8 @@ export default function App() {
                 Lucy AI Forensic Reasoning
                 {nodeMeta && (
                   <span className={`px-2 py-0.5 rounded text-[8px] font-black border ${nodeMeta.verdict === 'MALICIOUS' ? 'bg-red-900/30 text-red-500 border-red-500/50' :
-                      nodeMeta.verdict === 'SUSPICIOUS' ? 'bg-yellow-900/30 text-yellow-500 border-yellow-500/50' :
-                        'bg-green-900/30 text-green-500 border-green-500/50'
+                    nodeMeta.verdict === 'SUSPICIOUS' ? 'bg-yellow-900/30 text-yellow-500 border-yellow-500/50' :
+                      'bg-green-900/30 text-green-500 border-green-500/50'
                     }`}>
                     {nodeMeta.verdict}
                   </span>
@@ -1285,6 +1285,14 @@ export default function App() {
               </button>
             </div>
 
+            <div className="pt-8 pb-4 mt-auto border-t border-[#30363d]/30 text-center opacity-40 hover:opacity-100 transition-opacity font-mono">
+               <p className="text-[12px] font-black text-gray-400 uppercase tracking-[0.6em]">
+                 DESIGNED & BUILT BY w01f
+               </p>
+               <p className="text-[9px] text-gray-700 mt-2 uppercase tracking-[0.3em]">
+                 Forensic Intelligence Unit // 2026
+               </p>
+            </div>
           </div>
         </div>
       </div>
