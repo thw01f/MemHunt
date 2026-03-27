@@ -213,69 +213,57 @@ export default function App() {
     const backoff = [0, 2000, 4000, 8000, 16000, 32000];
 
     const connectWS = () => {
-      // Dynamic WS URI: align directly with the verified API_URL, handling trailing slashes
-      const wsBase = API_URL.replace(/\/$/, "");
-      const wsUrl = wsBase.replace(/^http/, 'ws') + '/api/v1/ws/logs';
+        // Dual-Path Handshake: Alternate between standard and legacy routes on retry
+        const wsBase = API_URL.replace(/\/$/, "").replace(/^http/, 'ws');
+        const paths = ['/api/v1/ws/logs', '/ws/logs'];
+        const wsUrl = wsBase + paths[wsRetryCount % paths.length];
 
-      ws = new WebSocket(wsUrl);
-      
-      ws.onopen = () => {
-        setWsConnected(true);
-        setWsRetryCount(0);
-        addLog("WebSocket [Terminal]: Connected to MemHunt Core.");
-      };
-      
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          
-          if (data.level === "PING") {
-              // Respond with PONG to keep the server side alive
-              if (ws && ws.readyState === WebSocket.OPEN) {
-                  ws.send("PONG");
-              }
-              setWsRetryCount(0); 
-              setWsConnected(true);
-              return; 
-          }
-
-          const ts = data.timestamp ? (data.timestamp.includes('T') ? data.timestamp.split('T')[1].split('.')[0] : data.timestamp) : new Date().toLocaleTimeString();
-          const lvl = data.level || "INFO";
-          const msg = data.message || event.data;
-          setLogs(prev => [...prev, `[${ts}] ${lvl}: ${msg}`]);
-        } catch(e) {
-          if (event.data !== "HEARTBEAT") {
-            setLogs(prev => [...prev, `> ${event.data}`]);
-          }
-        }
-      };
-      
-      ws.onclose = (e) => {
-        setWsConnected(false);
-        if (e.reason === "unmount") return;
+        ws = new WebSocket(wsUrl);
         
-        const nextRetry = wsRetryCount + 1;
-        if (wsRetryCount < maxRetries) {
-            setWsRetryCount(nextRetry);
-            const waitTime = backoff[nextRetry] || 32000;
-            const currentPath = wsUrl.includes("api/v1") ? "/api/v1/ws/logs" : "/ws/logs";
-            addLog(`WebSocket [Terminal]: Sync lost on ${currentPath}. Attempting robust recovery (${nextRetry}/${maxRetries}) in ${waitTime/1000}s...`, "WARNING");
+        ws.onopen = () => {
+          setWsConnected(true);
+          setWsRetryCount(0);
+          addLog("WebSocket [Terminal]: Sync established with forensic bridge.");
+        };
+        
+        ws.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
             
-            // Failover logic: alternate between paths on retry
-            const wsBase = API_URL.replace(/\/$/, "");
-            const nextPath = (nextRetry % 2 === 0) ? "/api/v1/ws/logs" : "/ws/logs";
-            const newUrl = wsBase.replace(/^http/, 'ws') + nextPath;
-            
-            timer = setTimeout(() => connectWS(newUrl), waitTime);
-        } else {
-            addLog("WebSocket [CRITICAL]: Forensic telemetry tunnel collapsed. Manual uplink required.", "ERROR");
-        }
+            if (data.level === "PING") {
+                if (ws && ws.readyState === WebSocket.OPEN) ws.send("PONG");
+                setWsConnected(true);
+                return; 
+            }
+
+            const ts = data.timestamp ? (data.timestamp.includes('T') ? data.timestamp.split('T')[1].split('.')[0] : data.timestamp) : new Date().toLocaleTimeString();
+            const lvl = data.level || "INFO";
+            const msg = data.message || event.data;
+            setLogs(prev => [...prev, `[${ts}] ${lvl}: ${msg}`]);
+          } catch(e) {
+            if (event.data !== "HEARTBEAT") setLogs(prev => [...prev, `> ${event.data}`]);
+          }
+        };
+
+        ws.onclose = () => {
+          setWsConnected(false);
+          if (wsRetryCount < maxRetries) {
+            const timeout = backoff[Math.min(wsRetryCount, backoff.length - 1)];
+            addLog(`WebSocket [Terminal]: Sync lost. Attempting robust recovery (${wsRetryCount + 1}/${maxRetries}) in ${timeout/1000}s...`);
+            timer = setTimeout(() => {
+              setWsRetryCount(prev => prev + 1);
+              connectWS();
+            }, timeout);
+          } else {
+            addLog(`WebSocket [CRITICAL]: Forensic telemetry tunnel collapsed. Manual uplink required.`);
+          }
+        };
+
+        ws.onerror = (err) => {
+          console.error("WebSocket Connection Refused", err);
+          ws.close(); // Trigger onclose logic for retry
+        };
       };
-      
-      ws.onerror = () => {
-        setWsConnected(false);
-      };
-    };
     
     connectWS();
     return () => {
@@ -393,14 +381,15 @@ export default function App() {
                 setVadBlocks(vadRes.data);
                 
                 addLog(`Neo4j sync complete: loaded ${graphRes.data.nodes.length} nodes and ${graphRes.data.links.length} relationships.`);
+                 
+                 // Smart-Focus: Only switch to threats mode if malware nodes exist
+                 const hasThreats = graphRes.data.nodes.some(n => n.group === 3 || (n.score && n.score > 75));
+                 setGraphMode(hasThreats ? 'threats' : 'all');
+                 if (!hasThreats) addLog("Graph Analysis: No immediate threats detected. Full architectural view active.");
              } catch(e) {
                 console.error("Neo4j Sync Error", e);
                 addLog(`ERROR: Failed to sync graph from Neo4j database.`);
              }
-             
-             // Auto-focus threat map
-             setGraphMode('threats');
-             
           } else if (taskStatus === 'PROGRESS') {
              const { step, progress } = result || {};
              if (step) setStatus(`${step} [${progress}%]`);
