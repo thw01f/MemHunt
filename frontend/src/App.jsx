@@ -196,7 +196,7 @@ export default function App() {
 
   const handleNodeHover = (node) => {
     setHoverNode(node || null);
-    updateHighlights(node);
+    // updateHighlights removed as per user request (click-exclusive)
   };
 
   const handleNodeClick = async (node) => {
@@ -945,14 +945,15 @@ export default function App() {
                 height={graphDimensions.height}
                 nodeRelSize={7}
                 
-                // Obsidian Logic: Dimmest base colors, brightest highlights
+                // Forensic Palette: Type-aware coloring
                 nodeColor={n => {
                     const isHighlighted = highlightNodes.has(n.id);
-                    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(80, 80, 80, 0.1)';
+                    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(80, 80, 80, 0.05)';
                     
+                    if (n.type === 'Network Socket') return '#bf7af0'; // Protocol Purple
                     if (n.score > 75) return '#ff4b4b'; // Threat Red
                     if (n.score > 40) return '#f0ad4e'; // Warning Amber
-                    return isHighlighted ? '#00e5ff' : '#9ca3af'; // Active Cyan / Passive Gray
+                    return isHighlighted ? '#00e5ff' : '#d1d5db'; // Active Cyan / Passive Light Gray
                 }}
                 
                 linkColor={l => {
@@ -1000,15 +1001,23 @@ export default function App() {
                         ctx.stroke();
                     }
 
-                    // Labels - Obsidian Style (Only prominent for highlighted/selected)
-                    if (!isDimmed || globalScale > 1.5) {
+                    // Labels - Improved Visibility (High contrast, slightly larger)
+                    if (!isDimmed || globalScale > 1.2) {
                         const label = `${node.name}${isSelected ? ` [PID: ${node.pid || '?'}]` : ''}`;
-                        const fontSize = (isSelected ? 14 : 10) / globalScale;
-                        ctx.font = `${isSelected ? 'bold ' : ''}${fontSize}px Inter, Monospace`;
+                        const fontSize = (isSelected ? 16 : 13) / globalScale;
+                        ctx.font = `${isSelected ? '900 ' : 'bold '}${fontSize}px Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
                         ctx.textAlign = 'center';
                         ctx.textBaseline = 'top';
-                        ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : `rgba(156, 163, 175, ${opacity * 0.8})`;
-                        ctx.fillText(label, node.x, node.y + size + (2 / globalScale));
+                        
+                        // Text shadow/glow for better legibility on black
+                        ctx.shadowColor = 'rgba(0,0,0,0.8)';
+                        ctx.shadowBlur = 4;
+                        
+                        ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(255, 255, 255, ${opacity})` : `rgba(200, 200, 200, ${opacity * 0.9})`);
+                        ctx.fillText(label, node.x, node.y + size + (4 / globalScale));
+                        
+                        // Reset shadow for next draws
+                        ctx.shadowBlur = 0;
                     }
                 }}
             />
