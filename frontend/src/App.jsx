@@ -662,7 +662,9 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
-
+      <div className="absolute bottom-3 right-4 text-[14px] font-black text-red-600 border border-red-600/40 bg-[#000000]/70 px-3 py-1.5 rounded z-50 pointer-events-none tracking-[0.4em] backdrop-blur-md shadow-[0_0_15px_rgba(239,68,68,0.15)]">
+        // CREATED BY w01f
+      </div>
       {/* TOP NAVIGATION BAR */}
       <div className="h-14 border-b border-[#30363d] bg-[#161B22] flex items-center justify-between px-4 shrink-0 z-30 shadow-sm relative">
         <div className="flex items-center gap-3">
@@ -1282,15 +1284,10 @@ export default function App() {
               </button>
             </div>
 
-            <div className="pt-12 pb-6 mt-auto border-t border-red-600/20 text-center transition-all duration-500 hover:bg-red-950/5">
-               <div className="inline-block px-4 py-2 border border-red-600/30 bg-[#000000]/40 rounded-lg backdrop-blur-sm group-hover:border-red-600/60 shadow-[0_0_15px_rgba(239,68,68,0.05)]">
-                  <p className="text-[13px] font-black text-red-600 uppercase tracking-[0.5em] font-mono leading-none">
-                    // CREATED BY w01f
-                  </p>
-                  <p className="text-[8px] text-gray-700 mt-2 uppercase tracking-[0.3em] font-mono opacity-60">
-                    Forensic Intelligence Unit // 2026
-                  </p>
-               </div>
+            <div className="pt-8 pb-4 mt-auto border-t border-[#30363d]/30 text-center opacity-40 hover:opacity-100 transition-opacity font-mono">
+               <p className="text-[12px] font-black text-gray-400 uppercase tracking-[0.6em]">
+                 DESIGNED & BUILT BY w01f
+               </p>
             </div>
           </div>
         </div>
