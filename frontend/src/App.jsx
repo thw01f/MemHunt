@@ -200,11 +200,9 @@ export default function App() {
   const [workspaceDraft, setWorkspaceDraft] = useState("/app");
   const [showMigrateModal, setShowMigrateModal] = useState(false);
   const [oldWorkspaceDir, setOldWorkspaceDir] = useState(null);
-  // Plugin checkbox state wired to controlled inputs
   const [pluginTriage, setPluginTriage] = useState(true);
   const [pluginNetwork, setPluginNetwork] = useState(true);
   const [pluginStealth, setPluginStealth] = useState(true);
-  // Hex viewer
   const [hexLines, setHexLines] = useState([]);
 
   // WebSocket for Real-time Forensic Logs
@@ -228,9 +226,14 @@ export default function App() {
       };
       
       ws.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-        const formattedLog = `[${data.timestamp.split('T')[1].split('.')[0]}] ${data.level}: ${data.message}`;
-        setLogs(prev => [...prev, formattedLog]);
+        try {
+          const data = JSON.parse(event.data);
+          const ts = data.timestamp ? data.timestamp.split('T')[1]?.split('.')[0] ?? data.timestamp : '??:??:??';
+          const formattedLog = `[${ts}] ${data.level ?? 'INFO'}: ${data.message ?? event.data}`;
+          setLogs(prev => [...prev, formattedLog]);
+        } catch(e) {
+          setLogs(prev => [...prev, `> ${event.data}`]);
+        }
       };
       
       ws.onclose = () => {
@@ -537,6 +540,27 @@ export default function App() {
       addLog(`ERROR: Symbol Automator failed to connect to backend.`);
     } finally {
       setTimeout(() => setSymbolLoading(false), 3000);
+    }
+  };
+
+  const handleModelFetch = async () => {
+    if (modelLoading) return;
+    setModelLoading(true);
+    setModelStatus("Connecting...");
+    try {
+      const resp = await axios.post(`${API_URL}/api/v1/models/fetch`);
+      if (resp.data.status === "done") {
+        setModelStatus("Weights Synced");
+        addLog(`Lucy AI: Model weights synchronized (${resp.data.size} bytes).`);
+      } else {
+        setModelStatus("Sync Error");
+        addLog(`Lucy AI: Model fetch returned status: ${resp.data.status}`);
+      }
+    } catch (err) {
+      setModelStatus("Failed");
+      addLog(`ERROR: Lucy ML weight sync failed — ${err.message}`);
+    } finally {
+      setTimeout(() => setModelLoading(false), 3000);
     }
   };
 
