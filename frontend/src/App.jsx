@@ -18,21 +18,22 @@ export default function MemHuntDashboard() {
   
   const [file, setFile] = useState(null);
   const dumpIdRef = useRef(null);
-  const [status, setStatus] = useState("System Initialized. Awaiting memory dump upload...");
+  const [status, setStatus] = useState("System Ready");
   const [taskId, setTaskId] = useState(null);
   const [verdict, setVerdict] = useState(null);
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
   const [filteredGraphData, setFilteredGraphData] = useState({ nodes: [], links: [] });
   const [physicsTicks, setPhysicsTicks] = useState(50);
-  const [logs, setLogs] = useState(["> System Initialized.", "> Awaiting memory dump upload via FastAPI..."]);
-  const logEndRef = useRef(null); // Auto-scroll anchor
+  const [logs, setLogs] = useState([]);
+  const [wsConnected, setWsConnected] = useState(false);
+  const terminalEndRef = useRef(null);
   const graphContainerRef = useRef(null); // Dynamic graph sizing
   const [graphDimensions, setGraphDimensions] = useState({ width: 800, height: 600 });
 
   const addLog = (msg) => setLogs(prev => [...prev, `> ${msg}`]);
 
   // Terminal auto-scroll on every new log
-  useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [logs]);
+  useEffect(() => { terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [logs]);
 
   // ForceGraph dynamic resize
   useEffect(() => {
@@ -179,8 +180,76 @@ export default function MemHuntDashboard() {
   // Hex viewer
   const [hexLines, setHexLines] = useState([]);
 
-  // Removed mock default graph initialization.
-  // Graph remains empty until actual Volatility extraction executes and Neo4j ingests it.
+  // WebSocket for Real-time Forensic Logs
+  useEffect(() => {
+    let ws;
+    const connectWS = () => {
+      ws = new WebSocket("ws://localhost:8000/ws/logs");
+      ws.onopen = () => {
+        setWsConnected(true);
+        addLog("WebSocket [Terminal]: Connected to MemHunt Core.");
+      };
+      ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        const formattedLog = `[${data.timestamp.split('T')[1].split('.')[0]}] ${data.level}: ${data.message}`;
+        setLogs(prev => [...prev, formattedLog]);
+      };
+      ws.onclose = () => {
+        setWsConnected(false);
+        addLog("WebSocket [Terminal]: Disconnected. Retrying in 5s...");
+        setTimeout(connectWS, 5000);
+      };
+      ws.onerror = (err) => {
+        setWsConnected(false);
+      };
+    };
+    connectWS();
+    return () => ws && ws.close();
+  }, []);
+
+  // Poll Celery tasks for completion/sync
+  useEffect(() => {
+    let intervalId;
+    if (taskId) {
+      intervalId = setInterval(async () => {
+        try {
+          const res = await axios.get(`${API_URL}/api/v1/task/${taskId}`);
+          const { status: taskStatus, result } = res.data;
+          
+          if (taskStatus === 'SUCCESS') {
+             clearInterval(intervalId);
+             setTaskId(null);
+             addLog(`TASK [${taskId.substring(0,8)}] SUCCESS. Syncing graph...`);
+             setVerdict(result.ai_verdict);
+             setOsDetails((result.detected_os || 'windows').toUpperCase() + ' — Auto-Detected');
+             
+             try {
+                const graphRes = await axios.get(`${API_URL}/api/v1/graph/${dumpIdRef.current}`);
+                setGraphData(graphRes.data);
+                const timeRes = await axios.get(`${API_URL}/api/v1/timeline/${dumpIdRef.current}`);
+                setTimeline(timeRes.data);
+                const vadRes = await axios.get(`${API_URL}/api/v1/vad/${dumpIdRef.current}`);
+                setVadBlocks(vadRes.data);
+             } catch(e) { addLog(`ERROR: Graph sync failed.`); }
+             setGraphMode('threats');
+          } else if (taskStatus === 'PROGRESS') {
+             const { step, progress } = result || {};
+             if (step) setStatus(`${step} [${progress}%]`);
+          } else if (taskStatus === 'FAILURE') {
+             clearInterval(intervalId);
+             setTaskId(null);
+             setStatus("Extraction Failed");
+          }
+        } catch (_) {}
+      }, 2000);
+    }
+    return () => clearInterval(intervalId);
+  }, [taskId]);
+
+  // Auto-scroll terminal
+  useEffect(() => {
+    terminalEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [logs]);
 
   // Poll Celery tasks
   useEffect(() => {
@@ -778,19 +847,24 @@ export default function MemHuntDashboard() {
           <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ backgroundImage: 'linear-gradient(#30363d 1px, transparent 1px), linear-gradient(90deg, #30363d 1px, transparent 1px)', backgroundSize: '30px 30px' }}></div>
         </div>
 
-        {/* BOTTOM TERMINAL */}
+        {/* Zone 4: Terminal Logs */}
         <div className="h-56 border-t border-[#30363d] bg-[#0D1117] p-2 flex flex-col z-10 shrink-0">
-          <div className="text-xs text-gray-500 mb-2 flex items-center gap-2"><Terminal size={14}/> Live Extraction Logs</div>
-          <div className="flex-1 bg-black rounded p-3 overflow-y-auto font-mono text-[11px] text-green-500 space-y-1">
+          <div className="text-xs text-gray-500 mb-2 flex items-center justify-between">
+              <div className="flex items-center gap-2"><Terminal size={14}/> Live Extraction Logs</div>
+              <div className="flex items-center gap-2 text-[10px]">
+                  <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-green-500' : 'bg-red-500'} animate-pulse`}></span>
+                  {wsConnected ? 'WebSocket Live' : 'Reconnecting...'}
+              </div>
+          </div>
+          <div className="flex-1 bg-black rounded p-3 overflow-y-auto font-mono text-[11px] text-green-500 space-y-1 custom-scrollbar">
              {logs.map((log, idx) => (
-                 <p key={idx}>{log}</p>
+                 <p key={idx} className="opacity-80 hover:opacity-100">{log}</p>
              ))}
-             {/* Auto-scroll anchor */}
-             <div style={{ float:"left", clear: "both" }} />
+             <div ref={terminalEndRef} />
           </div>
         </div>
       </div>
-
+      
       {/* RIGHT SIDEBAR: Dissection Lab */}
       <div className="w-80 border-l border-[#30363d] bg-[#161B22] flex flex-col z-10 shrink-0">
         <div className="p-4 border-b border-[#30363d] flex items-center gap-2">

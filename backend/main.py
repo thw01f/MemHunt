@@ -12,6 +12,10 @@ from core.tasks import process_memory_dump
 from core.db import neo4j_conn
 from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path
 from core.session import load_session, save_session, clear_session
+from fastapi import WebSocket, WebSocketDisconnect
+import asyncio
+import redis.asyncio as aioredis
+from datetime import datetime
 
 app = FastAPI(title="MemHunt Core API", version="2.0.0")
 
@@ -22,6 +26,57 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ───────────── WebSocket: Real-time Logging Infrastructure ───────────────────────
+
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: list[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: dict):
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                pass
+
+manager = ConnectionManager()
+
+async def log_broadcaster():
+    """Subscribes to Redis and broadcasts logs to all WebSocket clients."""
+    r = aioredis.from_url("redis://redis:6379/0", decode_responses=True)
+    pubsub = r.pubsub()
+    await pubsub.subscribe("memhunt_logs")
+    
+    while True:
+        try:
+            message = await pubsub.get_message(ignore_subscribe_messages=True)
+            if message:
+                log_data = json.loads(message["data"])
+                await manager.broadcast(log_data)
+        except Exception as e:
+            print(f"Broadcaster Error: {e}")
+        await asyncio.sleep(0.01)
+
+@app.on_event("startup")
+async def startup_event():
+    asyncio.create_task(log_broadcaster())
+
+@app.websocket("/ws/logs")
+async def websocket_logs(websocket: WebSocket):
+    await manager.connect(websocket)
+    try:
+        while True:
+            await websocket.receive_text() # Keep connection alive
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
 
 # ───────────── Workspace endpoints ─────────────────────────────────────────────
 

@@ -10,8 +10,26 @@ from .ai_engine import lucy_engine
 from .workspace import workspace_path
 from .session import save_session
 
+import redis
+from datetime import datetime
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
+
+# Redis client for broadcasting logs to WebSockets
+redis_client = redis.Redis(host='redis', port=6379, db=0, decode_responses=True)
+
+def broadcast_log(message: str, level: str = "INFO"):
+    """Publishes a log message to the Redis channel for WebSocket broadcasting."""
+    log_data = {
+        "timestamp": datetime.now().isoformat(),
+        "level": level,
+        "message": message
+    }
+    try:
+        redis_client.publish("memhunt_logs", json.dumps(log_data))
+    except Exception as e:
+        logger.error(f"Failed to broadcast log: {e}")
 
 def _run_cmd(cmd):
     """Refactored subprocess runner with timeout and error handling."""
@@ -28,6 +46,7 @@ def _run_cmd(cmd):
 @celery_app.task(bind=True)
 def process_memory_dump(self, dump_path: str, settings: dict = None):
     dump_id = os.path.basename(dump_path)
+    broadcast_log(f"Starting forensic analysis on {dump_id}")
     carve_dir = workspace_path("dumps") / dump_id / "carves"
     carve_dir.mkdir(parents=True, exist_ok=True)
     
@@ -40,7 +59,7 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     # 1. Run dispatcher.py for plugins
     for i, plugin in enumerate(plugins):
         self.update_state(state='PROGRESS', meta={'step': f'Running {plugin}', 'progress': 10 + (i * 10)})
-        logger.info(f"Executing plugin: {plugin}")
+        broadcast_log(f"Executing plugin: {plugin}")
         # Run dispatcher script as subprocess
         out = _run_cmd(["python3", "core/dispatcher.py", "-f", dump_path, "-p", plugin])
         if out:
@@ -163,6 +182,7 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     }
     with open(case_path, "w") as f:
         json.dump(report, f, indent=2)
+    broadcast_log(f"Forensic case saved: {case_path}")
 
     save_session(str(self.request.id), dump_id, "COMPLETED", {"risk_score": max_score * 100})
     
