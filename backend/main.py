@@ -8,7 +8,7 @@ import shutil
 
 from celery.result import AsyncResult
 from core.celery_app import celery_app
-from core.dispatcher import process_memory_dump
+from core.tasks import process_memory_dump
 from core.db import neo4j_conn
 from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path
 from core.session import load_session, save_session, clear_session

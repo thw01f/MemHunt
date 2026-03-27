@@ -8,8 +8,11 @@ from .db import neo4j_conn
 from .workspace import workspace_path
 from .session import save_session
 
+import sys
+import argparse
+
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 
 
 def _run_vol_plugin(dump_file_path: str, plugin: str) -> list:
@@ -193,3 +196,15 @@ def process_memory_dump(self, dump_file_path: str, settings: dict = None):
         "ai_verdict": ai_verdict,
         "detected_os": detected_os if not dump_file_path.endswith(".json") else "cached",
     }
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="MemHunt Forensic Dispatcher CLI")
+    parser.add_argument("-f", "--file", required=True, help="Path to memory dump")
+    parser.add_argument("-p", "--plugin", required=True, help="Volatility 3 plugin name")
+    args = parser.parse_args()
+
+    if not os.path.exists(args.file):
+        print(json.dumps({"error": f"Dump not found: {args.file}"}))
+        sys.exit(1)
+
+    res = _run_vol_plugin(args.file, args.plugin)
+    print(json.dumps(res))
