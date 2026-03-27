@@ -662,7 +662,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen bg-[#0D1117] text-[#c9d1d9] font-mono overflow-hidden relative">
-      <div className="absolute bottom-4 right-6 text-lg font-black text-red-600 border-2 border-red-600/40 bg-[#000000]/80 px-4 py-2 rounded-lg z-50 pointer-events-none tracking-[0.5em] backdrop-blur-md shadow-[0_0_20px_rgba(239,68,68,0.2)]">
+      <div className="absolute bottom-2 right-4 text-[11px] font-black text-red-600 border border-red-600/30 bg-[#000000]/60 px-2 py-1 rounded z-50 pointer-events-none tracking-[0.4em] backdrop-blur-sm shadow-[0_0_10px_rgba(239,68,68,0.1)]">
         // CREATED BY w01f
       </div>
 
