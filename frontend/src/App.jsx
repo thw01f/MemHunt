@@ -26,6 +26,7 @@ export default function MemHuntDashboard() {
   const [physicsTicks, setPhysicsTicks] = useState(50);
   const [logs, setLogs] = useState([]);
   const [wsConnected, setWsConnected] = useState(false);
+  const [wsRetryCount, setWsRetryCount] = useState(0);
   const terminalEndRef = useRef(null);
   
   // System Health State
@@ -51,14 +52,24 @@ export default function MemHuntDashboard() {
 
   // ForceGraph dynamic resize
   useEffect(() => {
-    if (!graphContainerRef.current) return;
-    const ro = new ResizeObserver(entries => {
-      for (const e of entries) {
-        setGraphDimensions({ width: e.contentRect.width, height: e.contentRect.height });
-      }
-    });
-    ro.observe(graphContainerRef.current);
-    return () => ro.disconnect();
+    const handleResize = () => {
+        if (graphContainerRef.current) {
+            setGraphDimensions({
+                width: graphContainerRef.current.offsetWidth,
+                height: graphContainerRef.current.offsetHeight
+            });
+        }
+    };
+    window.addEventListener('resize', handleResize);
+    const ro = new ResizeObserver(handleResize);
+    if (graphContainerRef.current) {
+        ro.observe(graphContainerRef.current);
+        handleResize(); // Initial call
+    }
+    return () => {
+        window.removeEventListener('resize', handleResize);
+        ro.disconnect();
+    };
   }, []);
 
   // ── Boot: Load workspace config + restore last session ──────────────
@@ -197,29 +208,51 @@ export default function MemHuntDashboard() {
   // WebSocket for Real-time Forensic Logs
   useEffect(() => {
     let ws;
+    let timer;
+    const maxRetries = 5;
+    const backoff = [0, 2000, 4000, 8000, 16000];
+
     const connectWS = () => {
+      if (wsRetryCount >= maxRetries) {
+          addLog("WebSocket [CRITICAL]: Connection failed. Max retries (5/5) exceeded. Refresh page to manually reconnect.");
+          return;
+      }
+
       ws = new WebSocket("ws://localhost:8000/ws/logs");
       ws.onopen = () => {
         setWsConnected(true);
+        setWsRetryCount(0);
         addLog("WebSocket [Terminal]: Connected to MemHunt Core.");
       };
+      
       ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
         const formattedLog = `[${data.timestamp.split('T')[1].split('.')[0]}] ${data.level}: ${data.message}`;
         setLogs(prev => [...prev, formattedLog]);
       };
+      
       ws.onclose = () => {
         setWsConnected(false);
-        addLog("WebSocket [Terminal]: Disconnected. Retrying in 5s...");
-        setTimeout(connectWS, 5000);
+        if (wsRetryCount < maxRetries) {
+            const nextRetry = wsRetryCount + 1;
+            setWsRetryCount(nextRetry);
+            const waitTime = backoff[nextRetry] || 16000;
+            addLog(`WebSocket [Terminal]: Disconnected. Retrying in ${waitTime/1000}s... (attempt ${nextRetry}/${maxRetries})`);
+            timer = setTimeout(connectWS, waitTime);
+        }
       };
-      ws.onerror = (err) => {
+      
+      ws.onerror = () => {
         setWsConnected(false);
       };
     };
+    
     connectWS();
-    return () => ws && ws.close();
-  }, []);
+    return () => {
+        if (ws) ws.close();
+        if (timer) clearTimeout(timer);
+    };
+  }, [wsRetryCount]);
 
   // Poll Celery tasks for completion/sync
   useEffect(() => {
@@ -646,7 +679,7 @@ export default function MemHuntDashboard() {
       {/* Main app block */}
       <div className="flex flex-1 overflow-hidden relative">
       {/* EXTRACTOR MATRIX SIDEBAR */}
-      <div className="w-80 border-r border-[#30363d] bg-[#0D1117] flex flex-col shrink-0">
+      <div className="w-[260px] border-r border-[#30363d] bg-[#0D1117] flex flex-col shrink-0">
         <div className="p-4 border-b border-[#30363d]">
           <h2 className="text-sm font-bold text-gray-200 flex items-center gap-2 uppercase tracking-widest">
             <Activity size={16} className="text-blue-500"/> Extractor Matrix
@@ -819,66 +852,51 @@ export default function MemHuntDashboard() {
             )}
             <ForceGraph2D
                 graphData={filteredGraphData}
-                width={graphDimensions.width || 800}
-                height={graphDimensions.height || 600}
-                d3AlphaDecay={1 - Math.pow(physicsTicks / 100, 0.1)}
-                d3VelocityDecay={1 - (physicsTicks / 100)}
-                nodeLabel={() => ""} // Custom labels via canvas render
+                width={graphDimensions.width}
+                height={graphDimensions.height}
                 nodeRelSize={6}
-                linkColor={() => "rgba(255,255,255,0.15)"}
+                nodeVal={n => n.score > 75 ? 10 : n.score > 40 ? 7 : 5}
+                nodeColor={n => n.score > 75 ? '#ff003c' : n.score > 40 ? '#f0ad4e' : '#00ffff'}
+                linkColor={l => (l.source?.score > 75 || l.target?.score > 75) ? 'rgba(255, 0, 60, 0.6)' : 'rgba(0, 255, 255, 0.3)'}
+                linkWidth={1.5}
                 backgroundColor="#0a0a0a"
                 onNodeClick={handleNodeClick}
                 nodeCanvasObject={(node, ctx, globalScale) => {
-                    const isMalicious = node.group === 3;
-                    const isNetwork = node.group === 2;
-                    const isSystem = node.group === 1;
+                    const score = node.score || 0;
+                    const isThreat = score > 75;
+                    const isMedium = score > 40;
                     const isSelected = selectedNode?.id === node.id;
                     
-                    const size = isSelected ? 8 : 6;
+                    const baseSize = isThreat ? 10 : isMedium ? 7 : 5;
+                    const size = isSelected ? baseSize * 1.3 : baseSize;
                     
-                    if (isMalicious) {
-                        ctx.beginPath();
-                        ctx.arc(node.x, node.y, size * 2.2, 0, 2 * Math.PI, false);
-                        ctx.fillStyle = 'rgba(239, 68, 68, 0.15)'; 
-                        ctx.fill();
+                    // Shadow/Glow for threats
+                    if (isThreat) {
                         ctx.beginPath();
                         ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
-                        ctx.fillStyle = 'rgba(239, 68, 68, 0.4)'; 
+                        ctx.fillStyle = 'rgba(255, 0, 60, 0.2)';
                         ctx.fill();
                     }
                     
                     ctx.beginPath();
-                    if (isNetwork) {
-                        ctx.moveTo(node.x, node.y - size * 1.2);
-                        ctx.lineTo(node.x + size * 1.2, node.y);
-                        ctx.lineTo(node.x, node.y + size * 1.2);
-                        ctx.lineTo(node.x - size * 1.2, node.y);
-                        ctx.closePath();
-                    } else {
-                        ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
-                    }
-                    
-                    ctx.fillStyle = isSelected ? '#ffffff' : (isMalicious ? '#ef4444' : (isNetwork ? '#eab308' : '#3b82f6'));
+                    ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
+                    ctx.fillStyle = isThreat ? '#ff003c' : isMedium ? '#f0ad4e' : '#00ffff';
                     ctx.fill();
                     
-                    ctx.lineWidth = isSelected ? 2 : 1;
-                    ctx.strokeStyle = '#000000';
-                    ctx.stroke();
+                    if (isSelected) {
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 2 / globalScale;
+                        ctx.stroke();
+                    }
 
-                    const label = node.id;
-                    const fontSize = isSelected ? 5 : 4;
-                    ctx.font = `${isSelected ? 'bold ' : ''}${fontSize}px Sans-Serif`;
+                    // Labels - Always visible
+                    const label = `${node.name} [PID: ${node.pid || '?'}]`;
+                    const fontSize = 12 / globalScale;
+                    ctx.font = `${isSelected ? 'bold ' : ''}${fontSize}px Monospace`;
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'top';
-                    
-                    const textWidth = ctx.measureText(label).width;
-                    const bckgDimensions = [textWidth, fontSize].map(n => n + fontSize * 0.4); 
-                    
-                    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-                    ctx.fillRect(node.x - bckgDimensions[0] / 2, node.y + size + 1, bckgDimensions[0], bckgDimensions[1]);
-                    
-                    ctx.fillStyle = isSelected ? '#ffffff' : (isMalicious ? '#fca5a5' : '#9ca3af');
-                    ctx.fillText(label, node.x, node.y + size + 2);
+                    ctx.fillStyle = isThreat ? '#ff003c' : '#9ca3af';
+                    ctx.fillText(label, node.x, node.y + size + (2 / globalScale));
                 }}
             />
             </>
@@ -948,7 +966,7 @@ export default function MemHuntDashboard() {
         </div>
 
         {/* Zone 4: Terminal Logs */}
-        <div className="h-56 border-t border-[#30363d] bg-[#0D1117] p-2 flex flex-col z-10 shrink-0">
+        <div className="h-[180px] border-t border-[#30363d] bg-[#0D1117] p-2 flex flex-col z-10 shrink-0">
           <div className="text-xs text-gray-500 mb-2 flex items-center justify-between">
               <div className="flex items-center gap-2"><Terminal size={14}/> Live Extraction Logs</div>
               <div className="flex items-center gap-2 text-[10px]">
@@ -966,7 +984,7 @@ export default function MemHuntDashboard() {
       </div>
       
       {/* RIGHT SIDEBAR: Dissection Lab */}
-      <div className="w-80 border-l border-[#30363d] bg-[#161B22] flex flex-col z-10 shrink-0">
+      <div className="w-[300px] border-l border-[#30363d] bg-[#161B22] flex flex-col z-10 shrink-0">
         <div className="p-4 border-b border-[#30363d] flex items-center gap-2">
           <Database size={18} className="text-purple-400" />
           <h2 className="text-sm font-bold">Malware Dissection</h2>
