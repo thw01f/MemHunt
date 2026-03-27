@@ -100,6 +100,15 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         self.update_state(state='PROGRESS', meta={'step': f'Analyzing {plugin}', 'progress': progress})
         telemetry[plugin] = _run_vol_plugin(dump_path, plugin)
 
+    # Reconstruct true hierarchy from PSTree
+    # Volatility pstree returns rows with nesting levels or explicitly linked PIDs
+    parent_map = {}
+    pstree_key = f"{detected_os}.pstree"
+    for row in telemetry.get(pstree_key, []):
+        pid = row.get("PID")
+        ppid = row.get("PPID")
+        if pid and ppid: parent_map[pid] = ppid
+
     # ── Phase 3: Binary Carving ───────────────────────────────────────────────
     self.update_state(state='PROGRESS', meta={'step': 'Carving Segments', 'progress': 50})
     malfind_key = f"{detected_os}.malfind"
@@ -108,70 +117,81 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         cmd = ["vol", "-f", dump_path, "-o", str(carve_dir), "-r", "json", malfind_key, "--dump"]
         subprocess.run(cmd, capture_output=True, timeout=180)
 
-    # ── Phase 4: Binary Enrichment ────────────────────────────────────────────
-    self.update_state(state='PROGRESS', meta={'step': 'Enriching Carves', 'progress': 60})
-    binary_insights = {}
-    carved_files = list(carve_dir.glob("*.dmp"))
-    if carved_files:
-        broadcast_log(f"Performing deep enrichment on {len(carved_files)} binaries...")
-        for binary in carved_files:
-            insights = {"capa": [], "floss": []}
-            # Capa
-            cres = subprocess.run(["capa", "-j", str(binary)], capture_output=True, text=True, timeout=120)
-            if cres.returncode == 0:
-                try:
-                    data = json.loads(cres.stdout)
-                    for rule in data.get("rules", {}).values():
-                        attck = rule.get("meta", {}).get("att&ck", [])
-                        if attck: insights["capa"].extend([f"{a['id']} - {a['capability']}" for a in attck])
-                except: pass
-            # FLOSS
-            fres = subprocess.run(["floss", str(binary), "--no-static-strings"], capture_output=True, text=True, timeout=120)
-            if fres.returncode == 0:
-                insights["floss"] = [l.strip() for l in fres.stdout.split("\n") if len(l.strip()) > 8][:10]
-            binary_insights[binary.name] = insights
-
-    # ── Phase 5: Neo4j Sync & Scoring ─────────────────────────────────────────
-    self.update_state(state='PROGRESS', meta={'step': 'Syncing Graph', 'progress': 80})
-    broadcast_log("Synchronizing execution nodes with Neo4j Graph DB...")
+    # ── Phase 4: Initial Scoring & Adaptive Enrichment ─────────────────────
+    self.update_state(state='PROGRESS', meta={'step': 'Enriching Suspicious Nodes', 'progress': 60})
     
     pslist_key = f"{detected_os}.pslist"
     netscan_key = f"{detected_os}.netscan" if detected_os == "windows" else "linux.netstat"
     malfind_pids = {p.get("PID") for p in telemetry.get(malfind_key, []) if p.get("PID")}
     network_pids = {p.get("PID") for p in telemetry.get(netscan_key, []) if p.get("PID")}
     
-    all_scores = []
+    binary_insights = {}
+    carved_files = list(carve_dir.glob("*.dmp"))
+    
     for proc in telemetry.get(pslist_key, []):
         pid = proc.get("PID")
         if not pid: continue
         
-        # Heuristic insights
-        has_carve = any(str(pid) in f.name for f in carved_files)
-        insights = binary_insights.get(next((f.name for f in carved_files if str(pid) in f.name), ""), {"capa": [], "floss": []})
+        ppid = parent_map.get(pid, proc.get("PPID", 0))
+        name = proc.get("ImageFileName", proc.get("COMM", "Unknown"))
         
+        # Get parent name for behavioral scoring
+        parent_proc = next((p for p in telemetry.get(pslist_key, []) if p.get("PID") == ppid), {})
+        parent_name = parent_proc.get("ImageFileName", parent_proc.get("COMM", "Unknown"))
+
         features = {
+            "name": name,
+            "parent_name": parent_name,
             "threads": proc.get("Threads", 0),
             "handles": proc.get("Handles", 0),
             "rwx_segments": len([p for p in telemetry.get(malfind_key, []) if p.get("PID") == pid]),
             "has_network": pid in network_pids,
-            "has_injection": pid in malfind_pids or has_carve,
-            "ppid": proc.get("PPID", 0),
-            "name": proc.get("ImageFileName", proc.get("COMM", "Unknown")),
+            "has_injection": pid in malfind_pids or any(str(pid) in f.name for f in carved_files),
         }
+
+        # 1. First pass AI score
+        verdict_data = lucy_engine.score_process(features)
         
-        score = lucy_engine.score_process(features)
-        all_scores.append(score)
-        
+        # 2. Adaptive Enrichment: Deep dive if suspicious or malfind hit
+        if verdict_data["score"] > 0.4 or features["has_injection"]:
+            # Check for carved binary
+            carve_file = next((f for f in carved_files if str(pid) in f.name), None)
+            if carve_file:
+                broadcast_log(f"Deep Analysis: Refining verdict for {name} (PID: {pid})...")
+                insights = {"capa": [], "floss": []}
+                # Capa analysis
+                cres = subprocess.run(["capa", "-j", str(carve_file)], capture_output=True, text=True, timeout=120)
+                if cres.returncode == 0:
+                    try:
+                        data = json.loads(cres.stdout)
+                        for rule in data.get("rules", {}).values():
+                            attck = rule.get("meta", {}).get("att&ck", [])
+                            if attck: insights["capa"].extend([f"{a['id']} - {a['capability']}" for a in attck])
+                    except: pass
+                # FLOSS analysis
+                fres = subprocess.run(["floss", str(carve_file), "--no-static-strings"], capture_output=True, text=True, timeout=120)
+                if fres.returncode == 0:
+                    insights["floss"] = [l.strip() for l in fres.stdout.split("\n") if len(l.strip()) > 8][:10]
+                
+                # Update features with new insights and re-score
+                features["capa_count"] = len(insights["capa"])
+                verdict_data = lucy_engine.score_process(features)
+                binary_insights[pid] = insights
+
+        # ── Phase 5: Neo4j Sync ─────────────────────────────────────────
         metadata = {
             "SID": str(proc.get("SessionId", "0")),
             "CommandLine": proc.get("CommandLine", ""),
-            "SHAP": float(f"{score * 100:.1f}"),
-            "FLOSS": insights["floss"],
-            "CAPA": insights["capa"],
-            "Malicious": score > 0.75
+            "Score": verdict_data["score"],
+            "Verdict": verdict_data["verdict"],
+            "Reasoning": verdict_data["reasoning"],
+            "FLOSS": binary_insights.get(pid, {}).get("floss", []),
+            "CAPA": binary_insights.get(pid, {}).get("capa", []),
+            "Malicious": verdict_data["verdict"] == "MALICIOUS"
         }
-        neo4j_conn.insert_process(dump_id, pid, proc.get("PPID", 0), features["name"], metadata)
+        neo4j_conn.insert_process(dump_id, pid, ppid, name, metadata)
 
+    # Sync Network Connections
     for conn in telemetry.get(netscan_key, []):
         neo4j_conn.insert_network_connection(
             dump_id, conn.get("PID"),
@@ -180,9 +200,6 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             conn.get("Proto", "TCP")
         )
 
-    max_risk = max(all_scores) if all_scores else 0
-    save_session(str(self.request.id), dump_id, "COMPLETED", {"risk_score": max_risk * 100})
-    broadcast_log(f"Cyber-Deck Enrichment Complete: {max_risk*100:.1f}% risk detected.")
-    
+    broadcast_log(f"Cyber-Deck Enrichment Complete for {dump_id}")
     self.update_state(state='SUCCESS', meta={'progress': 100})
     return {"status": "SUCCESS", "dump_id": dump_id}

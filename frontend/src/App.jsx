@@ -1034,14 +1034,35 @@ export default function App() {
           </div>
 
           <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
-             <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">Lucy AI SHAP Explainability</h3>
-             {nodeMeta && nodeMeta.shap_entropy > 5 ? (
-                 <ul className="text-[10px] font-mono list-none mt-2 space-y-1">
-                     <li className="flex justify-between"><span className="text-red-400">+{nodeMeta.shap_entropy}%</span> <span className="text-gray-400">High VAD Heap Entropy</span></li>
-                     <li className="flex justify-between"><span className="text-red-400">+25%</span> <span className="text-gray-400">Suspicious imported API calls</span></li>
+             <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1 flex justify-between items-center">
+                Lucy AI Forensic Reasoning
+                {nodeMeta && (
+                    <span className={`px-2 py-0.5 rounded text-[8px] font-black border ${
+                        nodeMeta.verdict === 'MALICIOUS' ? 'bg-red-900/30 text-red-500 border-red-500/50' :
+                        nodeMeta.verdict === 'SUSPICIOUS' ? 'bg-yellow-900/30 text-yellow-500 border-yellow-500/50' :
+                        'bg-green-900/30 text-green-500 border-green-500/50'
+                    }`}>
+                        {nodeMeta.verdict}
+                    </span>
+                )}
+             </h3>
+             {nodeMeta && nodeMeta.reasoning && nodeMeta.reasoning.length > 0 ? (
+                 <ul className="text-[10px] font-mono list-none mt-2 space-y-2">
+                     {nodeMeta.reasoning.map((r, i) => (
+                         <li key={i} className="flex gap-2">
+                             <span className="text-red-500 shrink-0">◢</span>
+                             <span className="text-gray-400 leading-tight">{r}</span>
+                         </li>
+                     ))}
+                     <li className="pt-2 border-t border-[#30363d] flex justify-between">
+                         <span className="text-gray-500">Confidence Score</span>
+                         <span className={nodeMeta.score > 0.75 ? 'text-red-500' : 'text-blue-400'}>
+                             {(nodeMeta.score * 100).toFixed(1)}%
+                         </span>
+                     </li>
                  </ul>
              ) : (
-                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">No threat data available</p>
+                 <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">Select a node for AI analysis</p>
              )}
           </div>
           

@@ -19,6 +19,9 @@ import redis.asyncio as aioredis
 from datetime import datetime
 import zipfile
 import io
+import re
+import urllib.request
+import httpx
 import redis
 
 app = FastAPI(title="MemHunt Core API", version="2.0.0")

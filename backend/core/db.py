@@ -35,15 +35,21 @@ class Neo4jConnection:
             p.name = $name,
             p.sid = $sid,
             p.cmdline = $cmdline,
-            p.shap_entropy = $shap_entropy,
+            p.score = $score,
+            p.verdict = $verdict,
+            p.reasoning = $reasoning,
             p.floss_strings = $floss_strings,
             p.capa_hits = $capa_hits,
             p.is_malicious = $is_malicious
+          ON MATCH SET
+            p.score = $score,
+            p.verdict = $verdict,
+            p.reasoning = $reasoning,
+            p.is_malicious = $is_malicious
         MERGE (dump)-[:CONTAINS]->(p)
         
-        // Link to parent if PPID is valid (ignoring 0/System)
         WITH p
-        WHERE $ppid > 0
+        WHERE $ppid IS NOT NULL AND $ppid > 0
         MERGE (parent:Process {pid: $ppid, dump_id: $dump_id})
         MERGE (parent)-[:SPAWNED]->(p)
         """
@@ -53,7 +59,9 @@ class Neo4jConnection:
                 session.run(query, dump_id=dump_id, pid=pid, ppid=ppid, name=name,
                     sid=meta.get("SID", "S-1-5-18"),
                     cmdline=meta.get("CommandLine", ""),
-                    shap_entropy=meta.get("SHAP", 0.0),
+                    score=meta.get("Score", 0.0),
+                    verdict=meta.get("Verdict", "UNKNOWN"),
+                    reasoning=meta.get("Reasoning", []),
                     floss_strings=meta.get("FLOSS", []),
                     capa_hits=meta.get("CAPA", []),
                     is_malicious=meta.get("Malicious", False)
@@ -250,6 +258,7 @@ class Neo4jConnection:
                             "is_malicious": is_malware,
                             "cmdline": p.get("cmdline", ""),
                             "sid": p.get("sid", ""),
+                            "score": float(p.get("score", 0.0)) * 100, # Normalize to 0-100 for UI
                             "shap_entropy": p.get("shap_entropy", 0),
                         }
                     
