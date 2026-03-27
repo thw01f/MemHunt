@@ -9,6 +9,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('graph');
   const [graphMode, setGraphMode] = useState('all'); // 'all' or 'threats'
   const [selectedNode, setSelectedNode] = useState(null);
+  const [hoverNode, setHoverNode] = useState(null);
+  const [highlightNodes, setHighlightNodes] = useState(new Set());
+  const [highlightLinks, setHighlightLinks] = useState(new Set());
   const [nodeMeta, setNodeMeta] = useState(null);
   
   const [yaraScanning, setYaraScanning] = useState(false);
@@ -157,6 +160,61 @@ export default function App() {
     
     setFilteredGraphData({ nodes, links });
   }, [graphData, graphMode]);
+
+  const updateHighlights = useCallback((node) => {
+    setHighlightNodes(new Set());
+    setHighlightLinks(new Set());
+
+    if (node) {
+      const hNodes = new Set();
+      const hLinks = new Set();
+      
+      hNodes.add(node.id);
+      graphData.links.forEach(link => {
+        const s = typeof link.source === 'object' ? link.source.id : link.source;
+        const t = typeof link.target === 'object' ? link.target.id : link.target;
+        if (s === node.id || t === node.id) {
+          hNodes.add(s);
+          hNodes.add(t);
+          hLinks.add(link);
+        }
+      });
+      setHighlightNodes(hNodes);
+      setHighlightLinks(hLinks);
+    }
+  }, [graphData]);
+
+  const handleNodeHover = (node) => {
+    setHoverNode(node || null);
+    updateHighlights(node);
+  };
+
+  const handleNodeClick = async (node) => {
+    if (!node) return;
+    setSelectedNode(node);
+    updateHighlights(node);
+    
+    setNodeMeta(null);
+    setHexLines([]);
+    addLog(`Selected node: ${node.id}. Fetching deep forensics...`);
+    setHexViewOpen(false);
+    setYaraResult(null);
+
+    if (dumpIdRef.current && node.pid) {
+        try {
+            const res = await axios.get(`${API_URL}/api/v1/node/${dumpIdRef.current}/${node.pid}`);
+            setNodeMeta(res.data);
+            addLog(`Node metadata loaded: ${res.data.name}`);
+            try {
+                const hexRes = await axios.get(`${API_URL}/api/v1/hex/${dumpIdRef.current}/${node.pid}`);
+                setHexLines(hexRes.data.lines || []);
+            } catch (_) { setHexLines([]); }
+        } catch (err) {
+            console.error("Deep forensics fetch error", err);
+            addLog("Warning: Could not enrich node with Neo4j backend data.");
+        }
+    }
+  };
   const handleWorkspaceSave = () => {
     if (workspaceDraft === workspaceDir) { setIsMenuOpen(false); return; }
     setOldWorkspaceDir(workspaceDir);
@@ -439,30 +497,6 @@ export default function App() {
     }
   };
 
-  const handleNodeClick = async (node) => {
-     setSelectedNode(node);
-     setNodeMeta(null);
-     setHexLines([]);
-     addLog(`Selected node: ${node.id}. Fetching deep forensics...`);
-     setHexViewOpen(false);
-     setYaraResult(null);
-
-     if (dumpIdRef.current && node.pid) {
-         try {
-             const res = await axios.get(`${API_URL}/api/v1/node/${dumpIdRef.current}/${node.pid}`);
-             setNodeMeta(res.data);
-             addLog(`Node metadata loaded: ${res.data.name}`);
-             // Preload hex view data
-             try {
-                 const hexRes = await axios.get(`${API_URL}/api/v1/hex/${dumpIdRef.current}/${node.pid}`);
-                 setHexLines(hexRes.data.lines || []);
-             } catch (_) { setHexLines([]); }
-         } catch (err) {
-             console.error("Deep forensics fetch error", err);
-             addLog("Warning: Could not enrich node with Neo4j backend data.");
-         }
-     }
-  };
 
   const fetchCases = async () => {
       try {
@@ -900,48 +934,72 @@ export default function App() {
                 width={graphDimensions.width}
                 height={graphDimensions.height}
                 nodeRelSize={6}
-                nodeVal={n => n.score > 75 ? 10 : n.score > 40 ? 7 : 5}
-                nodeColor={n => n.score > 75 ? '#ff003c' : n.score > 40 ? '#f0ad4e' : '#00ffff'}
-                linkColor={l => (l.source?.score > 75 || l.target?.score > 75) ? 'rgba(255, 0, 60, 0.6)' : 'rgba(0, 255, 255, 0.3)'}
-                linkWidth={1.5}
+                
+                // Obsidian Logic: Dimmest base colors, brightest highlights
+                nodeColor={n => {
+                    const isHighlighted = highlightNodes.has(n.id);
+                    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(80, 80, 80, 0.1)';
+                    
+                    if (n.score > 75) return '#ff4b4b'; // Threat Red
+                    if (n.score > 40) return '#f0ad4e'; // Warning Amber
+                    return isHighlighted ? '#00e5ff' : '#9ca3af'; // Active Cyan / Passive Gray
+                }}
+                
+                linkColor={l => {
+                    const isHighlighted = highlightLinks.has(l);
+                    if (highlightLinks.size > 0 && !isHighlighted) return 'rgba(48, 54, 61, 0.05)';
+                    return isHighlighted ? 'rgba(0, 229, 255, 0.8)' : 'rgba(156, 163, 175, 0.2)';
+                }}
+                
+                linkWidth={l => highlightLinks.has(l) ? 3 : 1}
+                linkDirectionalParticles={l => highlightLinks.has(l) ? 4 : 0}
+                linkDirectionalParticleWidth={2}
+                
                 backgroundColor="#0a0a0a"
                 onNodeClick={handleNodeClick}
+                onNodeHover={handleNodeHover}
+                onNodeDrag={handleNodeHover}
+                onNodeDragEnd={() => handleNodeHover(null)}
+                
                 nodeCanvasObject={(node, ctx, globalScale) => {
                     const score = node.score || 0;
                     const isThreat = score > 75;
-                    const isMedium = score > 40;
                     const isSelected = selectedNode?.id === node.id;
+                    const isHighlighted = highlightNodes.has(node.id);
+                    const isDimmed = highlightNodes.size > 0 && !isHighlighted;
                     
-                    const baseSize = isThreat ? 10 : isMedium ? 7 : 5;
-                    const size = isSelected ? baseSize * 1.3 : baseSize;
+                    const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
+                    const opacity = isDimmed ? 0.1 : 1;
                     
-                    // Shadow/Glow for threats
-                    if (isThreat) {
+                    // Glow for threats or highlighted nodes
+                    if ((isThreat || isHighlighted) && !isDimmed) {
                         ctx.beginPath();
                         ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
-                        ctx.fillStyle = 'rgba(255, 0, 60, 0.2)';
+                        ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(0, 229, 255, 0.1)';
                         ctx.fill();
                     }
                     
                     ctx.beginPath();
                     ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
-                    ctx.fillStyle = isThreat ? '#ff003c' : isMedium ? '#f0ad4e' : '#00ffff';
+                    ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(0, 229, 255, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
                     ctx.fill();
                     
-                    if (isSelected) {
+                    if (isSelected && !isDimmed) {
                         ctx.strokeStyle = '#ffffff';
                         ctx.lineWidth = 2 / globalScale;
                         ctx.stroke();
                     }
 
-                    // Labels - Always visible
-                    const label = `${node.name} [PID: ${node.pid || '?'}]`;
-                    const fontSize = 12 / globalScale;
-                    ctx.font = `${isSelected ? 'bold ' : ''}${fontSize}px Monospace`;
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'top';
-                    ctx.fillStyle = isThreat ? '#ff003c' : '#9ca3af';
-                    ctx.fillText(label, node.x, node.y + size + (2 / globalScale));
+                    // Labels - Obsidian Style (Only prominent for highlighted/selected)
+                    if (!isDimmed || globalScale > 1.5) {
+                        const label = `${node.name}${isSelected ? ` [PID: ${node.pid || '?'}]` : ''}`;
+                        const fontSize = (isSelected ? 14 : 10) / globalScale;
+                        ctx.font = `${isSelected ? 'bold ' : ''}${fontSize}px Inter, Monospace`;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'top';
+                        ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : `rgba(156, 163, 175, ${opacity * 0.8})`;
+                        ctx.fillText(label, node.x, node.y + size + (2 / globalScale));
+                    }
                 }}
             />
             </>
