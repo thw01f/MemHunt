@@ -243,10 +243,43 @@ export default function App() {
       }
     }
   };
-  const handleWorkspaceSave = () => {
+  const handleWorkspaceSave = async () => {
     if (workspaceDraft === workspaceDir) { setIsMenuOpen(false); return; }
-    setOldWorkspaceDir(workspaceDir);
-    setShowMigrateModal(true);
+    
+    setWorkspaceLoading(true);
+    setWorkspaceError(null);
+    try {
+      const vRes = await axios.get(`${API_URL}/api/v1/workspace/validate`, { params: { path: workspaceDraft } });
+      if (!vRes.data.ok) {
+        setWorkspaceError(vRes.data.error || "Directory access denied.");
+        setWorkspaceLoading(false);
+        return;
+      }
+      setOldWorkspaceDir(workspaceDir);
+      setShowMigrateModal(true);
+    } catch (e) {
+      setWorkspaceError("Connection error during validation.");
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  };
+
+  const handleExplore = async (path) => {
+    setExplorerLoading(true);
+    try {
+      const res = await axios.get(`${API_URL}/api/v1/workspace/ls`, { params: { path } });
+      setExplorerDirs(res.data);
+      setExplorerPath(path);
+    } catch (e) {
+      addLog(`Explorer Error: ${e.message}`);
+    } finally {
+      setExplorerLoading(false);
+    }
+  };
+
+  const openExplorer = () => {
+    handleExplore(workspaceDraft || "/");
+    setShowExplorer(true);
   };
 
   const applyWorkspaceChange = async (migrate) => {
@@ -290,6 +323,12 @@ export default function App() {
   const [pluginNetwork, setPluginNetwork] = useState(true);
   const [pluginStealth, setPluginStealth] = useState(true);
   const [hexLines, setHexLines] = useState([]);
+  const [showExplorer, setShowExplorer] = useState(false);
+  const [explorerDirs, setExplorerDirs] = useState([]);
+  const [explorerPath, setExplorerPath] = useState("/");
+  const [explorerLoading, setExplorerLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
 
   // WebSocket for Real-time Forensic Logs
   useEffect(() => {
@@ -709,13 +748,28 @@ export default function App() {
                   onChange={(e) => setWorkspaceDraft(e.target.value)}
                   className="w-full bg-[#000000] border border-[#30363d] focus:border-blue-500 text-green-400 text-[10px] font-bold tracking-wider p-2 rounded outline-none"
                 />
-                <button title="Browse" className="bg-[#30363d] hover:bg-gray-600 text-white p-2 border border-gray-600 rounded transition-colors"><Folder size={14} /></button>
+                <button
+                  onClick={openExplorer}
+                  title="Browse"
+                  className="bg-[#30363d] hover:bg-gray-600 text-white p-2 border border-gray-600 rounded transition-colors"
+                >
+                  <Folder size={14} />
+                </button>
               </div>
-              <div className="text-[9px] text-gray-600 mt-1">Current: <span className="text-gray-400">{workspaceDir}</span></div>
+              <div className="flex items-center justify-between text-[9px] mt-1 pr-1">
+                <span className="text-gray-600">Current: <span className="text-gray-400">{workspaceDir}</span></span>
+                {workspaceLoading && <Activity size={8} className="animate-spin text-blue-500" />}
+              </div>
+              {workspaceError && <div className="text-[9px] text-red-500 mt-1 font-bold animate-pulse">{workspaceError}</div>}
               <button
                 onClick={handleWorkspaceSave}
-                className="mt-2 w-full bg-blue-600 hover:bg-blue-700 text-white p-1.5 rounded text-[10px] uppercase tracking-widest font-bold transition-colors"
-              >Save Workspace</button>
+                disabled={workspaceLoading}
+                className={`mt-3 w-full p-2 rounded text-[10px] uppercase tracking-widest font-black transition-all border shadow-lg ${
+                  workspaceLoading ? 'bg-blue-900/20 text-blue-400 border-blue-500/50 animate-pulse' : 'bg-blue-600/10 text-blue-500 border-blue-600/30 hover:bg-blue-600 hover:text-white'
+                }`}
+              >
+                {workspaceLoading ? "VALIDATING PATH..." : "Commit Workspace Change"}
+              </button>
             </div>
 
             <div className="border-t border-[#30363d] pt-4">
@@ -742,6 +796,96 @@ export default function App() {
             <div className="border-t border-[#30363d] pt-4">
               <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">System Controls</label>
               <button onClick={handleWipeGraph} className="w-full bg-red-900/30 text-red-500 hover:bg-red-900 border border-red-900/50 p-2 rounded text-[10px] uppercase tracking-widest font-bold transition-colors">Wipe Graph Database</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+
+      {/* DIRECTORY EXPLORER MODAL */}
+      {showExplorer && (
+        <div className="fixed inset-0 bg-black/90 backdrop-blur-md z-[10000] flex items-center justify-center p-8">
+          <div className="bg-[#0D1117] border border-[#30363d] rounded-xl w-full max-w-2xl flex flex-col shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
+            <div className="flex items-center justify-between p-4 border-b border-[#30363d] bg-black">
+              <div className="flex items-center gap-3">
+                <Folder size={20} className="text-blue-500" />
+                <div>
+                  <h3 className="text-white text-sm font-black uppercase tracking-widest">Select Forensic Workspace</h3>
+                  <p className="text-[10px] text-gray-500 font-mono">{explorerPath || "/"}</p>
+                </div>
+              </div>
+              <button onClick={() => setShowExplorer(false)} className="text-gray-500 hover:text-white transition-colors p-1"><X size={20} /></button>
+            </div>
+
+            <div className="bg-black/40 p-2 flex items-center border-b border-[#30363d] overflow-x-auto no-scrollbar">
+              <button
+                onClick={() => handleExplore("/")}
+                className="text-[10px] px-2 py-1 text-blue-500 hover:bg-blue-500/10 rounded font-black uppercase"
+              >
+                ROOT
+              </button>
+              {explorerPath.split("/").filter(Boolean).map((part, i, arr) => (
+                <React.Fragment key={i}>
+                  <span className="text-gray-700 mx-1">/</span>
+                  <button
+                    onClick={() => handleExplore("/" + arr.slice(0, i + 1).join("/"))}
+                    className="text-[10px] px-2 py-1 text-gray-400 hover:text-white hover:bg-white/5 rounded font-bold uppercase truncate max-w-[100px]"
+                  >
+                    {part}
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
+
+            <div className="h-96 overflow-y-auto p-2 bg-[#000000] custom-scrollbar">
+              {explorerLoading ? (
+                <div className="h-full flex flex-col items-center justify-center gap-4">
+                  <Activity size={32} className="text-blue-500 animate-spin" />
+                  <span className="text-[10px] text-blue-500 font-black tracking-[0.3em] animate-pulse">SCANNING DIRECTORY...</span>
+                </div>
+              ) : explorerDirs.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-gray-700 gap-2">
+                  <Folder size={24} className="opacity-20" />
+                  <span className="text-[10px] font-bold uppercase tracking-widest">No accessible subdirectories</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  {explorerDirs.map((d, i) => (
+                    <div
+                      key={i}
+                      onClick={() => handleExplore(d.path)}
+                      className="group flex items-center justify-between p-3 bg-[#0D1117] border border-[#30363d] hover:border-blue-500 rounded cursor-pointer transition-all"
+                    >
+                      <div className="flex items-center gap-3">
+                        <Folder size={16} className="text-gray-500 group-hover:text-blue-500 transition-colors" />
+                        <span className="text-[11px] font-bold text-gray-400 group-hover:text-white truncate max-w-[180px]">{d.name}</span>
+                      </div>
+                      <span className="text-[8px] text-gray-700 group-hover:text-blue-800 transition-colors font-mono">DIR</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 bg-black/60 border-t border-[#30363d] flex justify-between items-center">
+              <div className="flex flex-col">
+                <span className="text-[9px] text-gray-600 font-black uppercase tracking-widest">Selected Output Path</span>
+                <span className="text-[11px] text-green-500 font-mono font-bold truncate max-w-[300px]">{explorerPath}</span>
+              </div>
+              <div className="flex gap-3">
+                <button
+                  onClick={() => setShowExplorer(false)}
+                  className="px-4 py-2 text-[10px] font-black text-gray-500 uppercase tracking-widest hover:text-white transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => { setWorkspaceDraft(explorerPath); setShowExplorer(false); }}
+                  className="bg-blue-600 hover:bg-blue-500 text-white px-6 py-2 rounded text-[10px] font-black uppercase tracking-[0.2em] shadow-lg shadow-blue-900/20 transition-all border border-blue-400/30"
+                >
+                  Confirm Selection
+                </button>
+              </div>
             </div>
           </div>
         </div>

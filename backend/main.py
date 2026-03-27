@@ -11,7 +11,7 @@ from core.celery_app import celery_app
 from core.ai_engine import analyze_process_tree, lucy_engine
 from core.tasks import process_memory_dump
 from core.db import neo4j_conn
-from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path
+from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path, list_subdirectories, is_writeable
 from core.session import load_session, save_session, clear_session
 from fastapi import WebSocket, WebSocketDisconnect
 import asyncio
@@ -160,12 +160,15 @@ async def update_workspace(path: str, migrate: bool = False):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/v1/workspace/migrate")
-async def do_migrate(old_path: str, new_path: str):
-    try:
-        return migrate_workspace(old_path, new_path)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+@app.get("/api/v1/workspace/ls")
+async def list_workspace_dir(path: str = "/"):
+    return list_subdirectories(path)
+
+@app.get("/api/v1/workspace/validate")
+async def validate_workspace_path(path: str):
+    if is_writeable(path):
+        return {"ok": True}
+    return {"ok": False, "error": "Directory is not writeable or access denied."}
 
 # ───────────── Session endpoints ───────────────────────────────────────────────
 
