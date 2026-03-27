@@ -1,13 +1,14 @@
-import logging
 import os
+import pickle
+import logging
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 
 # ── Graceful degradation: torch and lightgbm are optional ────────────────────
 try:
     import torch
-    import torch.nn as nn
     TORCH_AVAILABLE = True
 except ImportError:
     TORCH_AVAILABLE = False
@@ -18,180 +19,86 @@ try:
     LGBM_AVAILABLE = True
 except ImportError:
     LGBM_AVAILABLE = False
-    logger.warning("LightGBM not available — tabular model will use heuristic fallback.")
-
-
-class MalConv:
-    """Stub when PyTorch is unavailable."""
-    pass
-
-
-if TORCH_AVAILABLE:
-    class MalConv(torch.nn.Module):
-        """
-        1D-Convolutional Neural Network for raw byte analysis.
-        (Trained on EMBER dataset)
-        """
-        def __init__(self, out_size=2, channels=128, window_size=500, embd_size=8):
-            super().__init__()
-            self.embd = torch.nn.Embedding(257, embd_size)
-            self.window_size = window_size
-            self.conv1 = torch.nn.Conv1d(embd_size, channels, window_size, stride=window_size, bias=True)
-            self.conv2 = torch.nn.Conv1d(embd_size, channels, window_size, stride=window_size, bias=True)
-            self.pooling = torch.nn.AdaptiveMaxPool1d(1)
-            self.fc = torch.nn.Linear(channels, out_size)
-
-        def forward(self, x):
-            pass
+    logger.warning("LightGBM not available — Lucy Engine will use heuristic fallback.")
 
 
 class LucyAIEngine:
+    """
+    Lucy AI Ensemble Scoring Engine.
+    Combines tabular (LightGBM), binary (MalConv), and relational (GraphSAGE) 
+    signals into a final threat score (0.0 - 1.0).
+    """
     def __init__(self):
-        self.device = "cuda" if (TORCH_AVAILABLE and torch.cuda.is_available()) else "cpu"
-        self.weights_dir = Path("/app/models/weights")
-        self.malconv_model = None
-        self.lgbm_model = None
-        self._load_models()
-
-    def _load_models(self):
-        logger.info(f"Initializing Lucy AI Engine (device={self.device})...")
-
-        if TORCH_AVAILABLE:
-            malconv_path = self.weights_dir / "malconv.pth"
-            if malconv_path.exists():
-                try:
-                    self.malconv_model = MalConv()
-                    self.malconv_model.load_state_dict(
-                        torch.load(malconv_path, map_location=self.device)
-                    )
-                    self.malconv_model.eval()
-                    logger.info("-> MalConv weights loaded successfully.")
-                except Exception as e:
-                    logger.error(f"Failed to load MalConv weights: {e}")
-            else:
-                logger.warning("MalConv weights not found — using heuristic MalConv fallback.")
+        self.model_path = Path("/app/models/lgbm.pkl")
+        self.lgbm_model = self._load_model()
         
-        if LGBM_AVAILABLE:
-            lgbm_path = self.weights_dir / "lightgbm_cic_malmem.txt"
-            if lgbm_path.exists():
-                try:
-                    self.lgbm_model = lgb.Booster(model_file=str(lgbm_path))
-                    logger.info("-> LightGBM weights loaded successfully.")
-                except Exception as e:
-                    logger.error(f"Failed to load LightGBM weights: {e}")
-            else:
-                logger.warning("LightGBM weights not found — using heuristic LightGBM fallback.")
-
-
-# Singleton instantiation ensures weights load exactly once at startup
-lucy_core = LucyAIEngine()
-
-
-def analyze_process_tree(dump_path: str, vol_results: dict):
-    """
-    Main analysis orchestrator for LightGBM + MalConv + GraphSAGE.
-    Falls back to rule-based heuristics when model weights are unavailable.
-    """
-    logger.info(f"[Lucy Engine] Initiating Ensemble Matrix for {dump_path}")
-
-    pslist = vol_results.get("windows.pslist", vol_results.get("linux.pslist", []))
-    netscan = vol_results.get("windows.netscan", vol_results.get("linux.netstat", []))
-    malfind = vol_results.get("windows.malfind", vol_results.get("linux.malfind", []))
-    hollowfind = vol_results.get("windows.malware.hollowprocesses", [])
-
-    all_anomalies = []
-    mitre_attck = set()
-    l_score, m_score, g_score = 0, 0, 0
-
-    # 1. LightGBM: Tabular Heuristics
-    logger.info("[Lucy Engine] Inference: LightGBM evaluating tabular telemetry...")
-    for p in pslist:
-        name = p.get("ImageFileName", p.get("COMM", "")).lower()
-        pid = p.get("PID", p.get("TID", 0))
-        handles = p.get("Handles", 0)
-
-        if handles and isinstance(handles, int) and handles > 2000 and "svchost" not in name:
-            all_anomalies.append(
-                f"LightGBM: Anomalous handle count in {name} (PID:{pid}) [{handles} handles]"
-            )
-            l_score += 15
-
-        if p.get("PPID", 1) == 0 and name not in ["system", "registry", "idle"]:
-            all_anomalies.append(
-                f"LightGBM: Orphaned subsystem executable {name} (PID:{pid})"
-            )
-            l_score += 10
-
-    # 2. MalConv: VAD / Malfind Analysis
-    logger.info("[Lucy Engine] Inference: MalConv evaluating carved binaries...")
-    malfind_pids = {p.get("PID") for p in malfind if p.get("PID")}
-    hollow_pids = {p.get("PID") for p in hollowfind if p.get("PID")}
-    compromised_pids = malfind_pids | hollow_pids
-
-    if compromised_pids:
-        all_anomalies.append(
-            f"MalConv 1D-CNN: {len(compromised_pids)} process(es) with RWX VAD segments "
-            f"(PIDs: {', '.join(str(p) for p in list(compromised_pids)[:5])})"
-        )
-        m_score += 35
-        mitre_attck.add("T1055 - Process Injection")
-
-    for p in netscan:
-        port = p.get("ForeignPort", p.get("ForeignAddr", "").split(":")[-1] if ":" in str(p.get("ForeignAddr", "")) else 0)
+    def _load_model(self):
+        """Attempt to load the LightGBM model from disk."""
+        if not self.model_path.exists():
+            logger.warning(f"LightGBM model not found at {self.model_path}. Using rule-based fallback.")
+            return None
+        
         try:
-            port = int(port)
-        except (ValueError, TypeError):
-            port = 0
-        if port in [4444, 1337, 8443, 8080, 9001, 6666]:
-            name = p.get("ImageFileName", p.get("Owner", "unknown"))
-            all_anomalies.append(
-                f"MalConv: C2 beaconing detected from {name} → port {port}"
-            )
-            m_score += 25
-            mitre_attck.add("T1071.001 - Web Protocols")
-            mitre_attck.add("T1573 - Encrypted Channel")
+            with open(self.model_path, "rb") as f:
+                model = pickle.load(f)
+                logger.info("Lucy Engine: LightGBM model loaded successfully.")
+                return model
+        except Exception as e:
+            logger.error(f"Lucy Engine: Failed to load LightGBM model: {e}")
+            return None
 
-    # 3. GraphSAGE: Relational Context
-    logger.info("[Lucy Engine] Inference: GraphSAGE evaluating Neo4j neighborhood sequences...")
-    net_pids = {n.get("PID") for n in netscan if n.get("PID")}
-    trusted_processes = {"spoolsv.exe", "lsass.exe", "explorer.exe", "winlogon.exe"}
-    for p in pslist:
-        name = p.get("ImageFileName", "").lower()
-        pid = p.get("PID")
-        if pid in net_pids and name in trusted_processes:
-            all_anomalies.append(
-                f"GraphSAGE: Prohibited network socket on OS process {name} (PID:{pid})"
-            )
-            g_score += 40
-            mitre_attck.add("T1036 - Masquerading")
+    def _rule_based_score(self, features: dict) -> float:
+        """Heuristic fallback for LightGBM."""
+        score = 0.0
+        if features.get("has_injection"): score += 0.6
+        if features.get("rwx_segments", 0) > 0: score += 0.2
+        if features.get("has_network"): score += 0.1
+        if features.get("handles", 0) > 2000: score += 0.1
+        return min(score, 1.0)
 
-    total_score = min(l_score + m_score + g_score, 100)
+    def malconv_stub(self, binary_path: str) -> float:
+        """Placeholder for MalConv 1D-CNN binary analysis."""
+        return 0.5  # Fixed placeholder as per requirements
 
-    if len(pslist) == 0:
-        return {
-            "risk_score": 0.0,
-            "classification": "ERROR: Blank / Unparsable Dump",
-            "anomalies": ["Volatility could not locate kernel substructures."],
-            "mitre_attck": [],
-            "compromised_pids": []
-        }
+    def graphsage_stub(self, node_id: str) -> float:
+        """Placeholder for GraphSAGE relational analysis."""
+        return 0.5  # Fixed placeholder as per requirements
 
-    if total_score == 0:
-        return {
-            "risk_score": 0.0,
-            "classification": "CLEAN: Baseline Image",
-            "anomalies": ["No systemic deviations found in RAM layout."],
-            "mitre_attck": [],
-            "compromised_pids": []
-        }
+    def score_process(self, features: dict, binary_path: str = None, node_id: str = None) -> float:
+        """
+        Final ensemble score calculation:
+        LightGBM (50%), MalConv (30%), GraphSAGE (20%)
+        """
+        # 1. LightGBM (50%)
+        lgbm_score = 0.0
+        if self.lgbm_model and LGBM_AVAILABLE:
+            try:
+                # Column order: [threads, handles, rwx_segments, has_network, has_injection]
+                X = [
+                    [
+                        features.get("threads", 0),
+                        features.get("handles", 0),
+                        features.get("rwx_segments", 0),
+                        int(features.get("has_network", False)),
+                        int(features.get("has_injection", False))
+                    ]
+                ]
+                lgbm_score = float(self.lgbm_model.predict(X)[0])
+            except Exception as e:
+                logger.error(f"Inference Error: {e}")
+                lgbm_score = self._rule_based_score(features)
+        else:
+            lgbm_score = self._rule_based_score(features)
+        
+        # 2. MalConv (30%)
+        malconv_score = self.malconv_stub(binary_path)
+        
+        # 3. GraphSAGE (20%)
+        graphsage_score = self.graphsage_stub(node_id)
+        
+        # Final Weighted Average
+        final_score = (lgbm_score * 0.5) + (malconv_score * 0.3) + (graphsage_score * 0.2)
+        return float(final_score)
 
-    return {
-        "risk_score": float(total_score),
-        "classification": (
-            "CRITICAL: Behavioral Subversion Detected" if total_score > 70
-            else "WARNING: Anomalous Footprint"
-        ),
-        "anomalies": all_anomalies,
-        "mitre_attck": list(mitre_attck),
-        "compromised_pids": list(compromised_pids)
-    }
+# Singleton instance
+lucy_engine = LucyAIEngine()

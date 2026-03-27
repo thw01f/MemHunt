@@ -99,7 +99,7 @@ async def get_task_status(task_id: str):
     return {
         "task_id": task_id,
         "status": task_result.status,
-        "result": task_result.result if task_result.ready() else None,
+        "result": task_result.result if task_result.ready() else task_result.info,
     }
 
 # ───────────── Graph endpoints ─────────────────────────────────────────────────

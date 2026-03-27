@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from .celery_app import celery_app
 from .db import neo4j_conn
+from .ai_engine import lucy_engine
 from .workspace import workspace_path
 from .session import save_session
 
@@ -84,43 +85,61 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
 
     # 4. Threat Scoring & Ingestion
     self.update_state(state='PROGRESS', meta={'step': 'Neo4j Ingestion & Scoring', 'progress': 80})
+    
+    # Pre-calculating maps for performance
     malfind_pids = {p.get("PID") for p in telemetry.get("windows.malfind", []) if p.get("PID")}
     network_pids = {p.get("PID") for p in telemetry.get("windows.netscan", []) if p.get("PID")}
     
+    # Map PID to rwx count
+    rwx_map = {}
+    for mf in telemetry.get("windows.malfind", []):
+        mpid = mf.get("PID")
+        if mpid:
+            rwx_map[mpid] = rwx_map.get(mpid, 0) + 1
+
     # Simple PID -> binary mapping (crude approximation for heuristic)
     def find_insights(pid):
         for fname, ins in binary_insights.items():
             if str(pid) in fname: return ins
         return {"capa": [], "floss": []}
 
+    all_scores = []
     for proc in telemetry.get("windows.pslist", []):
         pid = proc.get("PID")
         if not pid: continue
         
-        score = 0
-        if pid in malfind_pids: score += 40
-        if pid in network_pids: score += 20
-        
-        # Anomaly detection: Parent check
-        ppid = proc.get("PPID", 0)
-        name = proc.get("ImageFileName", "Unknown").lower()
-        if ppid > 1000 and name not in ["explorer.exe", "svchost.exe", "services.exe"]:
-            score += 20
-            
+        # Binary insights (for strings/capa)
         insights = find_insights(pid)
-        if insights["capa"]: score += 20
         
-        is_mal = score > 60
+        # Features for AI Engine: [threads, handles, rwx_segments, has_network, has_injection]
+        features = {
+            "threads": proc.get("Threads", 0),
+            "handles": proc.get("Handles", 0),
+            "rwx_segments": rwx_map.get(pid, 0),
+            "has_network": pid in network_pids,
+            "has_injection": pid in malfind_pids,
+            "ppid": proc.get("PPID", 0),
+            "name": proc.get("ImageFileName", "Unknown"),
+        }
+        
+        # Calculate ensemble score (0.0 - 1.0)
+        risk_float = lucy_engine.score_process(features)
+        all_scores.append(risk_float)
+        
+        # Scale for UI (0-100)
+        score_display = risk_float * 100
+        is_mal = risk_float > 0.6
+        
         metadata = {
             "SID": str(proc.get("SessionId", "0")),
             "CommandLine": proc.get("CommandLine", ""),
-            "SHAP": float(score),
+            "SHAP": float(f"{score_display:.1f}"),
             "FLOSS": insights["floss"],
             "CAPA": insights["capa"],
             "Malicious": is_mal
         }
         
-        neo4j_conn.insert_process(dump_id, pid, ppid, proc.get("ImageFileName"), metadata)
+        neo4j_conn.insert_process(dump_id, pid, proc.get("PPID", 0), proc.get("ImageFileName"), metadata)
 
     # 5. Network Ingestion
     for conn in telemetry.get("windows.netscan", []):
@@ -134,17 +153,18 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     # 6. Save Case Report
     case_dir = workspace_path("cases")
     case_path = case_dir / f"{dump_id}.json"
+    max_score = max(all_scores) if all_scores else 0
     report = {
         "dump_id": dump_id,
         "timestamp": time.time(),
-        "score": 100 if any(score > 60 for score in [0]) else 0, # Aggregate demo score
+        "aggregate_risk_score": max_score * 100,
         "telemetry": telemetry,
         "binary_insights": binary_insights
     }
     with open(case_path, "w") as f:
         json.dump(report, f, indent=2)
 
-    save_session(str(self.request.id), dump_id, "COMPLETED", {"risk_score": 85 if any(p.get("PID") in malfind_pids for p in telemetry.get("windows.pslist", [])) else 0})
+    save_session(str(self.request.id), dump_id, "COMPLETED", {"risk_score": max_score * 100})
     
     self.update_state(state='SUCCESS', meta={'progress': 100})
     return {"status": "SUCCESS", "dump_id": dump_id}
