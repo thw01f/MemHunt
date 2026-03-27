@@ -73,7 +73,7 @@ class Neo4jConnection:
         """
         Link a Process to a remote IP address over a specific protocol/port.
         """
-        if not self.driver:
+        if not self.driver or not pid:
             return
 
         query = """

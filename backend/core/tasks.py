@@ -193,8 +193,11 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
 
     # Sync Network Connections
     for conn in telemetry.get(netscan_key, []):
+        pid = conn.get("PID")
+        if not pid:
+            continue
         neo4j_conn.insert_network_connection(
-            dump_id, conn.get("PID"),
+            dump_id, pid,
             conn.get("LocalAddr", "0.0.0.0"), conn.get("LocalPort", 0),
             conn.get("ForeignAddr", "0.0.0.0"), conn.get("ForeignPort", 0),
             conn.get("Proto", "TCP")

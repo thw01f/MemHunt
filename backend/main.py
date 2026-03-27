@@ -44,25 +44,29 @@ class ConnectionManager:
         await websocket.accept()
         self.active_connections.append(websocket)
 
-    def disconnect(self, websocket: WebSocket):
-        self.active_connections.remove(websocket)
-
     async def broadcast(self, message: dict):
+        # Create a list of connections to remove if they fail
+        to_remove = []
         for connection in self.active_connections:
             try:
                 await connection.send_json(message)
             except Exception:
-                pass
+                to_remove.append(connection)
+        
+        for connection in to_remove:
+            self.disconnect(connection)
 
 manager = ConnectionManager()
 
 async def log_broadcaster():
     """Subscribes to Redis and broadcasts logs to all WebSocket clients."""
+    redis_url = "redis://redis:6379/0"
     while True:
         try:
-            r = aioredis.from_url("redis://redis:6379/0", decode_responses=True)
+            r = aioredis.from_url(redis_url, decode_responses=True)
             async with r.pubsub() as pubsub:
                 await pubsub.subscribe("memhunt_logs")
+                logger.info("WebSocket: Connected to Redis pubsub.")
                 async for message in pubsub.listen():
                     if message["type"] == "message":
                         try:
@@ -71,8 +75,8 @@ async def log_broadcaster():
                         except Exception as e:
                             logger.error(f"WS Broadcast Parse Error: {e}")
         except Exception as e:
-            logger.error(f"WebSocket Broadcaster Connection Failed: {e}")
-            await asyncio.sleep(5) # Delay before reconnecting to Redis
+            logger.error(f"WebSocket Broadcaster Connection Failed: {e}. Retrying in 5s...")
+            await asyncio.sleep(5) 
 
 @app.on_event("startup")
 async def startup_event():

@@ -209,16 +209,17 @@ export default function App() {
   useEffect(() => {
     let ws;
     let timer;
-    const maxRetries = 5;
-    const backoff = [0, 2000, 4000, 8000, 16000];
+    const maxRetries = 10; // Increased for better resilience
+    const backoff = [0, 2000, 4000, 8000, 16000, 32000];
 
     const connectWS = () => {
-      if (wsRetryCount >= maxRetries) {
-          addLog("WebSocket [CRITICAL]: Connection failed. Max retries (5/5) exceeded. Refresh page to manually reconnect.");
-          return;
-      }
+      // Dynamically derive WS host from current page location
+      const host = window.location.hostname || "localhost";
+      const port = "8000"; // Backend API port
+      const wsUrl = `ws://${host}:${port}/ws/logs`;
 
-      ws = new WebSocket("ws://localhost:8000/ws/logs");
+      ws = new WebSocket(wsUrl);
+      
       ws.onopen = () => {
         setWsConnected(true);
         setWsRetryCount(0);
@@ -228,22 +229,29 @@ export default function App() {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          const ts = data.timestamp ? data.timestamp.split('T')[1]?.split('.')[0] ?? data.timestamp : '??:??:??';
-          const formattedLog = `[${ts}] ${data.level ?? 'INFO'}: ${data.message ?? event.data}`;
-          setLogs(prev => [...prev, formattedLog]);
+          // Handle potential missing timestamps or levels
+          const ts = data.timestamp ? (data.timestamp.includes('T') ? data.timestamp.split('T')[1].split('.')[0] : data.timestamp) : new Date().toLocaleTimeString();
+          const lvl = data.level || "INFO";
+          const msg = data.message || event.data;
+          setLogs(prev => [...prev, `[${ts}] ${lvl}: ${msg}`]);
         } catch(e) {
           setLogs(prev => [...prev, `> ${event.data}`]);
         }
       };
       
-      ws.onclose = () => {
+      ws.onclose = (e) => {
         setWsConnected(false);
+        // Don't retry if the component was unmounted or purposefully closed
+        if (e.reason === "unmount") return;
+
         if (wsRetryCount < maxRetries) {
             const nextRetry = wsRetryCount + 1;
             setWsRetryCount(nextRetry);
-            const waitTime = backoff[nextRetry] || 16000;
+            const waitTime = backoff[nextRetry] || 32000;
             addLog(`WebSocket [Terminal]: Disconnected. Retrying in ${waitTime/1000}s... (attempt ${nextRetry}/${maxRetries})`);
             timer = setTimeout(connectWS, waitTime);
+        } else {
+            addLog("WebSocket [CRITICAL]: Connection failed after 10 retries. Refresh page to manually reconnect.");
         }
       };
       
@@ -254,7 +262,10 @@ export default function App() {
     
     connectWS();
     return () => {
-        if (ws) ws.close();
+        if (ws) {
+            ws.onclose = () => {}; // Prevent trigger on unmount
+            ws.close(1000, "unmount");
+        }
         if (timer) clearTimeout(timer);
     };
   }, [wsRetryCount]);
