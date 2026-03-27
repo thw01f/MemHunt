@@ -22,6 +22,8 @@ export default function MemHuntDashboard() {
   const [taskId, setTaskId] = useState(null);
   const [verdict, setVerdict] = useState(null);
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+  const [filteredGraphData, setFilteredGraphData] = useState({ nodes: [], links: [] });
+  const [physicsTicks, setPhysicsTicks] = useState(50);
   const [logs, setLogs] = useState(["> System Initialized.", "> Awaiting memory dump upload via FastAPI..."]);
   const logEndRef = useRef(null); // Auto-scroll anchor
   const graphContainerRef = useRef(null); // Dynamic graph sizing
@@ -96,8 +98,37 @@ export default function MemHuntDashboard() {
 
   // Persist active tab to localStorage
   useEffect(() => { localStorage.setItem('mh_tab', activeTab); }, [activeTab]);
-
-  // ── Workspace change handlers ────────────────────────────────────────
+  
+  // ── Graph Filtering Logic ──────────────────────────────────────────
+  useEffect(() => {
+    if (graphMode === 'all') {
+      setFilteredGraphData(graphData);
+      return;
+    }
+    
+    // Blast Radius: Only show malicious nodes + their neighbors
+    const maliciousNodeIds = new Set(graphData.nodes.filter(n => n.group === 3).map(n => n.id));
+    const neighborIds = new Set();
+    
+    graphData.links.forEach(link => {
+      const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+      const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+      
+      if (maliciousNodeIds.has(sourceId)) neighborIds.add(targetId);
+      if (maliciousNodeIds.has(targetId)) neighborIds.add(sourceId);
+    });
+    
+    const visibleIds = new Set([...maliciousNodeIds, ...neighborIds]);
+    
+    const nodes = graphData.nodes.filter(n => visibleIds.has(n.id));
+    const links = graphData.links.filter(link => {
+      const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+      const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+      return visibleIds.has(sourceId) && visibleIds.has(targetId);
+    });
+    
+    setFilteredGraphData({ nodes, links });
+  }, [graphData, graphMode]);
   const handleWorkspaceSave = () => {
     if (workspaceDraft === workspaceDir) { setIsMenuOpen(false); return; }
     setOldWorkspaceDir(workspaceDir);
@@ -188,6 +219,9 @@ export default function MemHuntDashboard() {
              // Auto-focus threat map
              setGraphMode('threats');
              
+          } else if (taskStatus === 'PROGRESS') {
+             const { step, progress } = result || {};
+             if (step) setStatus(`${step} [${progress}%]`);
           } else if (taskStatus === 'FAILURE') {
              clearInterval(intervalId);
              setTaskId(null);
@@ -364,8 +398,16 @@ export default function MemHuntDashboard() {
              <button onClick={() => setIsMenuOpen(!isMenuOpen)} className={`text-gray-400 hover:text-white transition-colors p-1.5 rounded-md ${isMenuOpen ? 'bg-[#30363d]' : ''}`}>
                  <Menu size={20} />
              </button>
-             <ShieldAlert size={18} className="text-red-500" />
-             <span className="text-sm font-bold text-white tracking-widest uppercase">MemHunt</span>
+             <div className="flex items-center gap-2 group cursor-default">
+                <div className="relative">
+                    <ShieldAlert size={22} className="text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.6)] animate-pulse" />
+                    <div className="absolute inset-0 bg-red-500/20 blur-lg rounded-full animate-pulse"></div>
+                </div>
+                <div className="flex flex-col">
+                    <span className="text-sm font-black text-white tracking-[0.2em] uppercase leading-tight">MemHunt</span>
+                    <span className="text-[8px] text-red-500 font-bold uppercase tracking-[0.3em] opacity-80">Malware Analyzer</span>
+                </div>
+             </div>
          </div>
          
          <div className="flex items-center gap-2 cursor-pointer hover:bg-[#30363d] py-1 px-2 rounded transition-colors">
@@ -406,10 +448,19 @@ export default function MemHuntDashboard() {
                  <div className="border-t border-[#30363d] pt-4">
                      <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">AI Inference Framework</label>
                      <p className="text-[10px] text-gray-500 mb-3 leading-relaxed">Toggle backend AI sub-engines running inside Celery Workers.</p>
-                     <div className="space-y-3 bg-[#000000] p-3 rounded border border-[#30363d]">
-                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> LightGBM Tabular Core</label>
-                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> MalConv Convolution Byte</label>
-                         <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white cursor-pointer"><input type="checkbox" defaultChecked className="accent-blue-500 w-3 h-3"/> GraphSAGE Relational GNN</label>
+                     <div className="space-y-3 bg-[#000000]/50 p-4 rounded-xl border border-white/5 backdrop-blur-md">
+                         {[
+                           { label: 'LightGBM Tabular', state: true },
+                           { label: 'MalConv Convolution', state: true },
+                           { label: 'GraphSAGE Relational', state: true }
+                         ].map((item, i) => (
+                           <div key={i} className="flex items-center justify-between">
+                               <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">{item.label}</span>
+                               <div className="w-8 h-4 bg-blue-600 rounded-full flex items-center justify-end p-1 cursor-not-allowed opacity-50">
+                                   <div className="w-2.5 h-2.5 bg-white rounded-full"></div>
+                               </div>
+                           </div>
+                         ))}
                      </div>
                  </div>
                  
@@ -479,12 +530,12 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><Activity size={16} className="text-green-500"/> Process Triage</span>
-              <button 
+              <div 
                 onClick={() => setPluginTriage(!pluginTriage)} 
-                className={`text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded transition-colors ${pluginTriage ? 'bg-green-900/40 text-green-400 border border-green-500/50' : 'bg-[#30363d] text-gray-400 border border-gray-600'}`}
+                className={`w-10 h-5 flex items-center rounded-full p-1 cursor-pointer transition-all duration-300 shadow-inner ${pluginTriage ? 'bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.3)]' : 'bg-[#30363d]'}`}
               >
-                {pluginTriage ? 'ENABLED' : 'DISABLED'}
-              </button>
+                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginTriage ? 'translate-x-[1.375rem]' : 'translate-x-0'}`} />
+              </div>
             </div>
             <p className="text-[10px] text-gray-500">pslist, pstree, psscan</p>
           </div>
@@ -493,12 +544,12 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-[#30363d]">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><Network size={16} className="text-green-500"/> Network Hunt</span>
-              <button 
+              <div 
                 onClick={() => setPluginNetwork(!pluginNetwork)} 
-                className={`text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded transition-colors ${pluginNetwork ? 'bg-green-900/40 text-green-400 border border-green-500/50' : 'bg-[#30363d] text-gray-400 border border-gray-600'}`}
+                className={`w-10 h-5 flex items-center rounded-full p-1 cursor-pointer transition-all duration-300 shadow-inner ${pluginNetwork ? 'bg-green-500 shadow-[0_0_10px_rgba(34,197,94,0.3)]' : 'bg-[#30363d]'}`}
               >
-                {pluginNetwork ? 'ENABLED' : 'DISABLED'}
-              </button>
+                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginNetwork ? 'translate-x-[1.375rem]' : 'translate-x-0'}`} />
+              </div>
             </div>
             <p className="text-[10px] text-gray-500">netscan, sockscan</p>
           </div>
@@ -507,24 +558,26 @@ export default function MemHuntDashboard() {
           <div className="mb-4 bg-[#0D1117] p-3 rounded border border-red-900/50">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-semibold flex items-center gap-2"><ShieldAlert size={16} className="text-red-400"/> Injection & Stealth</span>
-              <button 
+              <div 
                 onClick={() => setPluginStealth(!pluginStealth)} 
-                className={`text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded transition-colors ${pluginStealth ? 'bg-red-900/40 text-red-400 border border-red-500/50' : 'bg-[#30363d] text-gray-400 border border-gray-600'}`}
+                className={`w-10 h-5 flex items-center rounded-full p-1 cursor-pointer transition-all duration-300 shadow-inner ${pluginStealth ? 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.3)]' : 'bg-[#30363d]'}`}
               >
-                {pluginStealth ? 'ENABLED' : 'DISABLED'}
-              </button>
+                <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginStealth ? 'translate-x-[1.375rem]' : 'translate-x-0'}`} />
+              </div>
             </div>
             <p className="text-[10px] text-gray-500">malfind, hollowfind, ldrmodules</p>
           </div>
 
-          <div className="mb-4 bg-[#0D1117] p-2 rounded border border-[#30363d]">
-            <input type="text" placeholder="Custom Plugin (e.g. windows.registry.printkey)" className="w-full bg-black text-green-400 text-[10px] p-2 rounded border border-[#30363d] outline-none focus:border-green-500 font-mono" />
+          <div className="mb-4 bg-[#0D1117]/50 p-2 rounded-xl border border-white/5 backdrop-blur-sm shadow-inner group-focus-within:border-green-500/50 transition-all">
+            <input type="text" placeholder="Custom Plugin (e.g. windows.registry.printkey)" className="w-full bg-transparent text-green-400 text-[10px] p-2 rounded outline-none font-mono placeholder:text-gray-700" />
           </div>
 
           <button 
             onClick={handleUpload}
             disabled={!file || taskId !== null || status === "Uploading & Ingesting..."}
-            className="w-full mt-4 bg-green-900/30 hover:bg-green-900/50 text-green-500 border border-green-500 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold uppercase tracking-widest"
+            className={`w-full mt-4 p-2 rounded flex items-center justify-center gap-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed text-xs font-black uppercase tracking-[0.2em] border shadow-2xl ${
+              file && !taskId ? 'bg-green-600/20 text-green-400 border-green-500/50 hover:bg-green-600 shadow-green-900/40' : 'bg-gray-800/10 text-gray-600 border-white/5'
+            }`}
           >
             {taskId ? <Activity size={14} className="animate-spin flex-shrink-0" /> : <Play size={14} className="flex-shrink-0" />} 
             {taskId ? "ANALYZING..." : "Execute Omni-Extraction"}
@@ -553,7 +606,7 @@ export default function MemHuntDashboard() {
           </div>
           <div className="flex items-center justify-center gap-4 flex-1 px-8 hidden xl:flex">
              <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
-                Physics Ticks <input type="range" className="w-20 accent-green-500" min="1" max="100" defaultValue="50"/>
+                Physics Ticks <input type="range" className="w-20 accent-green-500" min="1" max="100" value={physicsTicks} onChange={(e) => setPhysicsTicks(parseInt(e.target.value))}/>
              </div>
              <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
                 Blast Radius Mode
@@ -581,15 +634,26 @@ export default function MemHuntDashboard() {
           {activeTab === 'graph' ? (
             <>
             {graphData.nodes.length === 0 && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-600 z-10 pointer-events-none">
-                <Database size={40} className="mb-4 opacity-30"/>
-                <p className="text-[11px] uppercase tracking-widest font-bold">Awaiting Memory Extraction</p>
-                <p className="text-[10px] mt-1 opacity-50">Upload a .raw/.vmem dump and click Execute</p>
+              <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
+                <div className="relative mb-6">
+                    <Database size={56} className="text-blue-500/20 animate-pulse"/>
+                    <div className="absolute inset-0 flex items-center justify-center">
+                        <Activity size={24} className="text-blue-500/40 animate-spin-slow" />
+                    </div>
+                </div>
+                <p className="text-[12px] uppercase tracking-[0.4em] font-black text-white/40 mb-2">Awaiting Forensic Extraction</p>
+                <div className="flex items-center gap-2 px-3 py-1 bg-white/5 border border-white/10 rounded-full">
+                    <div className="w-1.5 h-1.5 bg-blue-500 rounded-full animate-ping"></div>
+                    <p className="text-[9px] uppercase tracking-widest text-blue-500/60 font-bold">Lucy AI Standby: {file ? 'BUFFER_INGESTED' : 'READY_FOR_UPLOAD'}</p>
+                </div>
               </div>
             )}
             <ForceGraph2D
+                graphData={filteredGraphData}
                 width={graphDimensions.width || 800}
                 height={graphDimensions.height || 600}
+                d3AlphaDecay={1 - Math.pow(physicsTicks / 100, 0.1)}
+                d3VelocityDecay={1 - (physicsTicks / 100)}
                 nodeLabel={() => ""} // Custom labels via canvas render
                 nodeRelSize={6}
                 linkColor={() => "rgba(255,255,255,0.15)"}
@@ -681,21 +745,33 @@ export default function MemHuntDashboard() {
              </div>
           ) : activeTab === 'vad' ? (
              <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10 flex flex-col">
-                 <h2 className="text-xl font-black text-white uppercase tracking-widest mb-4 border-b border-[#30363d] pb-4 flex items-center gap-2">
-                     <Database size={20} className="text-green-500"/> VAD Memory Heatmap (PAGE_EXECUTE_READWRITE)
-                 </h2>
-                 <p className="text-[10px] text-gray-500 uppercase tracking-widest mb-8">Process Heap Memory Extracted from live malfind allocations</p>
-                 {vadBlocks.length === 0 ? (
-                     <div className="flex-1 flex items-center justify-center text-gray-500 font-mono text-[10px] uppercase tracking-widest border border-[#30363d] bg-[#0D1117] rounded">
-                         Awaiting VAD memory mapping extraction...
-                     </div>
-                 ) : (
-                     <div className="flex-1 grid grid-cols-[repeat(auto-fill,minmax(24px,1fr))] gap-1 auto-rows-[24px]">
-                         {vadBlocks.map((block, i) => (
-                             <div key={i} title={block.title} className={`w-full h-full border hover:border-white cursor-crosshair transition-colors ${block.is_rwx ? 'bg-red-500 border-red-400 shadow-[0_0_8px_rgba(255,0,0,0.8)] z-10' : (block.is_rw ? 'bg-green-900/40 border-green-900' : 'bg-transparent border-[#30363d]/30')}`}></div>
-                         ))}
-                     </div>
-                 )}
+                 <div className="flex items-center justify-between mb-8 border-b border-[#30363d] pb-4">
+                      <h2 className="text-xl font-black text-white uppercase tracking-widest flex items-center gap-2">
+                          <Database size={20} className="text-red-500"/> VAD Memory Heatmap
+                      </h2>
+                      <div className="flex gap-4">
+                          <div className="flex items-center gap-2">
+                              <div className="w-3 h-3 bg-red-500 rounded-sm shadow-[0_0_8px_rgba(255,0,0,0.6)]"></div>
+                              <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">PAGE_EXECUTE_READWRITE</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                              <div className="w-3 h-3 bg-green-900/60 rounded-sm border border-green-500/30"></div>
+                              <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">MODIFIED_PAGES</span>
+                          </div>
+                      </div>
+                  </div>
+                  <p className="text-[10px] text-gray-500 uppercase tracking-widest mb-8">Process Heap Memory Extracted from live malfind allocations</p>
+                  {vadBlocks.length === 0 ? (
+                      <div className="flex-1 flex items-center justify-center text-gray-500 font-mono text-[10px] uppercase tracking-widest border border-[#30363d] bg-[#0D1117] rounded shadow-inner">
+                          Awaiting VAD memory mapping extraction...
+                      </div>
+                  ) : (
+                      <div className="flex-1 grid grid-cols-[repeat(auto-fill,minmax(20px,1fr))] gap-1 auto-rows-[20px] p-6 rounded-2xl border border-white/5 bg-white/[0.02]">
+                          {vadBlocks.map((block, i) => (
+                              <div key={i} title={block.title} className={`w-full h-full rounded-[2px] border hover:border-white transition-all duration-300 transform hover:scale-125 hover:z-20 cursor-crosshair ${block.is_rwx ? 'bg-red-500 border-red-400 shadow-[0_0_8px_rgba(255,0,0,0.8)]' : (block.is_rw ? 'bg-green-900/40 border-green-900/50' : 'bg-[#161b22] border-[#30363d]/30')}`}></div>
+                          ))}
+                      </div>
+                  )}
              </div>
           ) : null}
           {/* Grid Overlay */}
@@ -802,14 +878,18 @@ export default function MemHuntDashboard() {
                      </button>
                  </div>
                  {hexViewOpen && (
-                     <div className="font-mono text-[9px] bg-[#000000] p-2 rounded text-gray-400 h-32 overflow-y-auto leading-relaxed border border-[#30363d]">
-                         <span className="text-blue-400">00000000</span>  4D 5A 90 00 03 00 00 00  04 00 00 00 FF FF 00 00  <span className="text-gray-500">MZ..............</span><br/>
-                         <span className="text-blue-400">00000010</span>  B8 00 00 00 00 00 00 00  40 00 00 00 00 00 00 00  <span className="text-gray-500">........@.......</span><br/>
-                         <span className="text-blue-400">00000020</span>  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  <span className="text-gray-500">................</span><br/>
-                         <span className="text-blue-400">00000030</span>  00 00 00 00 00 00 00 00  00 00 00 00 80 00 00 00  <span className="text-gray-500">................</span><br/>
-                         <span className="text-blue-400">00000040</span>  0E 1F BA 0E 00 B4 09 CD  21 B8 01 4C CD 21 54 68  <span className="text-gray-500">........!..L.!Th</span><br/>
-                         <span className="text-blue-400">00000050</span>  69 73 20 70 72 6F 67 72  61 6D 20 63 61 6E 6E 6F  <span className="text-red-400 font-bold">is program canno</span><br/>
-                         <span className="text-blue-400">00000060</span>  74 20 62 65 20 72 75 6E  20 69 6E 20 44 4F 53 20  <span className="text-red-400 font-bold">t be run in DOS </span><br/>
+                     <div className="font-mono text-[9px] bg-[#000000] p-2 rounded text-gray-400 h-48 overflow-y-auto leading-relaxed border border-[#30363d] custom-scrollbar">
+                         {hexLines.length > 0 ? hexLines.map((line, i) => (
+                             <div key={i} className="flex gap-4 hover:bg-white/5 px-1 rounded transition-colors">
+                                 <span className="text-blue-500/70">{line.offset}</span>
+                                 <span className="text-gray-300">{line.hex}</span>
+                                 <span className="text-gray-500">{line.ascii}</span>
+                             </div>
+                         )) : (
+                             <div className="flex items-center justify-center h-full text-gray-700 animate-pulse">
+                                 ANALYZING MEMORY DUMP...
+                             </div>
+                         )}
                      </div>
                  )}
               </div>
