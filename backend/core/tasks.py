@@ -71,8 +71,8 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     """
     dump_path = str(dump_path)
     dump_basename = os.path.basename(dump_path)
-    # Strip extension so "1774602162_imagery.raw" → "1774602162_imagery"
-    dump_id = os.path.splitext(dump_basename)[0]
+    # Volatility dump IDs should match the safe_name precisely for UI-to-DB mapping
+    dump_id = dump_basename
     broadcast_log(f"Forensic Extraction Started: {dump_id}")
 
     settings = settings or {"triage": True, "network": True, "stealth": True}
@@ -179,6 +179,7 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
                 binary_insights[pid] = insights
 
         # ── Phase 5: Neo4j Sync ─────────────────────────────────────────
+        broadcast_log(f"Syncing analysis for PID {pid} to project: {dump_id}")
         metadata = {
             "SID": str(proc.get("SessionId", "0")),
             "CommandLine": proc.get("CommandLine", ""),

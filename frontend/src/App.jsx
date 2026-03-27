@@ -213,10 +213,9 @@ export default function App() {
     const backoff = [0, 2000, 4000, 8000, 16000, 32000];
 
     const connectWS = () => {
-      // Dynamically derive WS host from current page location
-      const host = window.location.hostname || "localhost";
-      const port = "8000"; // Backend API port
-      const wsUrl = `ws://${host}:${port}/ws/logs`;
+      // Dynamic WS URI: align directly with the verified API_URL, handling trailing slashes
+      const wsBase = API_URL.replace(/\/$/, "");
+      const wsUrl = wsBase.replace(/^http/, 'ws') + '/api/v1/ws/logs';
 
       ws = new WebSocket(wsUrl);
       
@@ -229,29 +228,47 @@ export default function App() {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          // Handle potential missing timestamps or levels
+          
+          if (data.level === "PING") {
+              // Respond with PONG to keep the server side alive
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                  ws.send("PONG");
+              }
+              setWsRetryCount(0); 
+              setWsConnected(true);
+              return; 
+          }
+
           const ts = data.timestamp ? (data.timestamp.includes('T') ? data.timestamp.split('T')[1].split('.')[0] : data.timestamp) : new Date().toLocaleTimeString();
           const lvl = data.level || "INFO";
           const msg = data.message || event.data;
           setLogs(prev => [...prev, `[${ts}] ${lvl}: ${msg}`]);
         } catch(e) {
-          setLogs(prev => [...prev, `> ${event.data}`]);
+          if (event.data !== "HEARTBEAT") {
+            setLogs(prev => [...prev, `> ${event.data}`]);
+          }
         }
       };
       
       ws.onclose = (e) => {
         setWsConnected(false);
-        // Don't retry if the component was unmounted or purposefully closed
         if (e.reason === "unmount") return;
-
+        
+        const nextRetry = wsRetryCount + 1;
         if (wsRetryCount < maxRetries) {
-            const nextRetry = wsRetryCount + 1;
             setWsRetryCount(nextRetry);
             const waitTime = backoff[nextRetry] || 32000;
-            addLog(`WebSocket [Terminal]: Disconnected. Retrying in ${waitTime/1000}s... (attempt ${nextRetry}/${maxRetries})`);
-            timer = setTimeout(connectWS, waitTime);
+            const currentPath = wsUrl.includes("api/v1") ? "/api/v1/ws/logs" : "/ws/logs";
+            addLog(`WebSocket [Terminal]: Sync lost on ${currentPath}. Attempting robust recovery (${nextRetry}/${maxRetries}) in ${waitTime/1000}s...`, "WARNING");
+            
+            // Failover logic: alternate between paths on retry
+            const wsBase = API_URL.replace(/\/$/, "");
+            const nextPath = (nextRetry % 2 === 0) ? "/api/v1/ws/logs" : "/ws/logs";
+            const newUrl = wsBase.replace(/^http/, 'ws') + nextPath;
+            
+            timer = setTimeout(() => connectWS(newUrl), waitTime);
         } else {
-            addLog("WebSocket [CRITICAL]: Connection failed after 10 retries. Refresh page to manually reconnect.");
+            addLog("WebSocket [CRITICAL]: Forensic telemetry tunnel collapsed. Manual uplink required.", "ERROR");
         }
       };
       
@@ -1243,8 +1260,9 @@ export default function App() {
                         { id: 'neo4j', label: 'Neo4j Graph DB', status: healthData?.neo4j },
                         { id: 'redis', label: 'Redis Pub/Sub', status: healthData?.redis },
                         { id: 'worker', label: 'Celery Worker Pool', status: healthData?.worker },
-                        { id: 'ai_lib', label: 'Lucy AI Runtime', status: (healthData?.ai?.lgbm_ready || healthData?.ai?.torch_ready) ? 'ok' : 'error', subtext: healthData?.ai?.lgbm_ready ? 'LightGBM Ensemble Active' : 'Heuristic Fallback' },
-                        { id: 'ai_model', label: 'ML Model Integrity', status: healthData?.ai?.model_loaded ? 'ok' : 'error', subtext: healthData?.ai?.model_loaded ? 'Weights Synchronized' : 'Weights Missing' },
+                        // Forensic Intelligence: AI Status Hydration
+                        { id: 'ai_lib', label: 'Lucy AI Runtime', status: (healthData?.ai && typeof healthData.ai === 'object' && healthData.ai.lgbm_ready) ? 'ok' : 'error', subtext: healthData?.ai?.lgbm_ready ? 'LightGBM Ensemble Active' : 'Heuristic Fallback' },
+                        { id: 'ai_model', label: 'ML Model Integrity', status: (healthData?.ai && typeof healthData.ai === 'object' && healthData.ai.model_loaded) ? 'ok' : 'error', subtext: healthData?.ai?.model_loaded ? 'Weights Synchronized' : 'Weights Missing' },
                     ].map(svc => (
                         <div key={svc.id} className="flex items-center justify-between p-3 bg-[#161B22] rounded border border-[#30363d] group hover:border-[#3b82f6]/50 transition-all">
                             <div className="flex flex-col">

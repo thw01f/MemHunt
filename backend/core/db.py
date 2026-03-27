@@ -73,8 +73,14 @@ class Neo4jConnection:
         """
         Link a Process to a remote IP address over a specific protocol/port.
         """
-        if not self.driver or not pid:
+        if not self.driver or not pid or not remote_ip:
             return
+
+        # Defensive guard for Neo4j SemanticErrors (null properties in MERGE)
+        local_ip = local_ip or "0.0.0.0"
+        local_port = local_port or 0
+        remote_port = remote_port or 0
+        protocol = protocol or "UNKNOWN"
 
         query = """
         MERGE (p:Process {pid: $pid, dump_id: $dump_id})
