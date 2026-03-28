@@ -578,6 +578,23 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             level="WARNING"
         )
 
+    # ── Persist case file so Case History shows real scores ──────────────────
+    try:
+        cases_dir = workspace_path("cases")
+        case_data = {
+            "dump_id":     dump_id,
+            "detected_os": detected_os,
+            "verdict":     {"risk_score": risk_pct, "classification": verdict_label},
+            "process_count": len(process_scores),
+            "rootkit_hooks": total_hooks,
+            "timestamp":   datetime.now().isoformat(),
+        }
+        with open(cases_dir / f"{dump_id}.json", "w") as f:
+            json.dump(case_data, f, indent=2)
+        broadcast_log(f"Case file saved: {dump_id}.json")
+    except Exception as e:
+        logger.error(f"Case file save failed: {e}")
+
     self.update_state(state='SUCCESS', meta={'progress': 100})
     return {
         "status":      "SUCCESS",

@@ -57,6 +57,10 @@ export default function App() {
   const [trainLoading, setTrainLoading] = useState(false);
   const [trainStatus, setTrainStatus] = useState('');
 
+  const yaraInputRef = useRef(null); // YARA textarea ref
+  const [graphSearch, setGraphSearch] = useState(''); // Graph node search filter
+  const [copiedFloss, setCopiedFloss] = useState(false); // Copy FLOSS feedback
+  const [copiedYara, setCopiedYara] = useState(false); // Copy YARA result feedback
   const graphContainerRef = useRef(null); // Dynamic graph sizing
   const [graphDimensions, setGraphDimensions] = useState({
     width: window.innerWidth - 700, // Reasonable default for sidebars
@@ -229,8 +233,22 @@ export default function App() {
       return { ...n, forensicRole: role };
     });
 
-    setFilteredGraphData({ nodes: enrichedNodes, links });
-  }, [graphData, graphMode]);
+    // Search filter — highlight matching nodes, dim others
+    let finalNodes = enrichedNodes;
+    let finalLinks = links;
+    if (graphSearch.trim()) {
+      const q = graphSearch.trim().toLowerCase();
+      const matchIds = new Set(enrichedNodes.filter(n => (n.name || '').toLowerCase().includes(q) || String(n.pid || '').includes(q)).map(n => n.id));
+      finalNodes = enrichedNodes.map(n => ({ ...n, _dimmed: !matchIds.has(n.id) }));
+      finalLinks = links.map(l => {
+        const sid = typeof l.source === 'object' ? l.source.id : l.source;
+        const tid = typeof l.target === 'object' ? l.target.id : l.target;
+        return { ...l, _dimmed: !matchIds.has(sid) && !matchIds.has(tid) };
+      });
+    }
+
+    setFilteredGraphData({ nodes: finalNodes, links: finalLinks });
+  }, [graphData, graphMode, graphSearch]);
 
   const updateHighlights = useCallback((node) => {
     setHighlightNodes(new Set());
@@ -578,6 +596,7 @@ export default function App() {
       setShowCasesModal(true);
     } catch (err) {
       console.error(err);
+      addLog(`ERROR: Case History failed to load — ${err.response?.status === 401 ? 'session expired, please re-login' : err.message}`);
     }
   };
 
@@ -618,7 +637,7 @@ export default function App() {
     addLog(`Initiating live YARA scan over memory segment belonging to ${selectedNode.id}...`);
     try {
       const formData = new FormData();
-      formData.append('rule', document.querySelector('textarea.yara-input')?.value || '');
+      formData.append('rule', yaraInputRef.current?.value || '');
       const res = await axios.post(
         `${API_URL}/api/v1/yara/${dumpIdRef.current}/${selectedNode.pid}`,
         formData,
@@ -1175,6 +1194,24 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center gap-3">
+              {activeTab === 'graph' && graphData.nodes.length > 0 && (
+                <div className="flex items-center gap-1 bg-[#0D1117] border border-[#30363d] rounded px-2 py-1">
+                  <Search size={10} className="text-gray-500" />
+                  <input
+                    type="text"
+                    value={graphSearch}
+                    onChange={e => setGraphSearch(e.target.value)}
+                    placeholder="filter nodes..."
+                    className="bg-transparent text-[10px] text-green-400 outline-none w-28 placeholder:text-gray-600 font-mono"
+                  />
+                  {graphSearch && <button onClick={() => setGraphSearch('')} className="text-gray-600 hover:text-gray-400"><X size={10} /></button>}
+                </div>
+              )}
+              {graphData.nodes.length > 0 && (
+                <span className="text-[10px] text-gray-600 font-mono hidden xl:block">
+                  {filteredGraphData.nodes.length}/{graphData.nodes.length} nodes
+                </span>
+              )}
               {verdict ? (
                 <span className={`text-[11px] px-3 py-1 rounded border font-bold uppercase tracking-wider ${verdict.risk_score > 80 ? 'text-red-400 bg-red-900/20 border-red-900/50 shadow-[0_0_10px_rgba(248,113,113,0.3)]' : 'text-green-400 bg-green-900/20 border-green-900/50'}`}>
                   Lucy AI: {verdict.risk_score}% Threat
@@ -1255,7 +1292,7 @@ export default function App() {
                     const isThreat = score > 75;
                     const isSelected = selectedNode?.id === node.id;
                     const isHighlighted = highlightNodes.has(node.id);
-                    const isDimmed = highlightNodes.size > 0 && !isHighlighted;
+                    const isDimmed = (highlightNodes.size > 0 && !isHighlighted) || node._dimmed;
 
                     const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
                     const opacity = isDimmed ? 0.35 : 1;
@@ -1477,7 +1514,12 @@ export default function App() {
             </div>
 
             <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
-              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">FLOSS Decoded Strings</h3>
+              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
+                FLOSS Decoded Strings
+                {nodeMeta?.floss_strings?.length > 0 && (
+                  <button onClick={() => { navigator.clipboard.writeText((nodeMeta.floss_strings || []).join('\n')); setCopiedFloss(true); setTimeout(() => setCopiedFloss(false), 1500); }} className="text-gray-600 hover:text-green-400 transition-colors text-[9px]">{copiedFloss ? 'COPIED' : 'COPY'}</button>
+                )}
+              </h3>
               {nodeMeta && nodeMeta.floss_strings && nodeMeta.floss_strings.length > 0 ? (
                 <div className="h-28 overflow-y-auto bg-black p-2 rounded border border-[#30363d] text-[9px] font-mono leading-relaxed custom-scrollbar">
                   {nodeMeta.floss_strings.map((s, i) => (
@@ -1597,13 +1639,15 @@ export default function App() {
                 Live YARA Scanner <Terminal size={12} />
               </h3>
               <textarea
-                className="yara-input w-full h-24 bg-black border border-[#30363d] rounded p-2 text-[10px] text-green-400 resize-none font-mono focus:outline-none focus:border-cyan-500"
+                ref={yaraInputRef}
+                className="w-full h-24 bg-black border border-[#30363d] rounded p-2 text-[10px] text-green-400 resize-none font-mono focus:outline-none focus:border-cyan-500"
                 defaultValue={"rule detect_sus_payload {\n  strings:\n    $addr = /185\\.15\\.5\\.5/\n    $cmd = \"cmd.exe\"\n  condition:\n    any of them\n}"}
               ></textarea>
 
               {yaraResult && (
-                <div className={`mt-2 text-[10px] font-bold p-2 border rounded ${yaraResult.includes('hit') ? 'text-red-400 bg-red-900/20 border-red-900/50' : 'text-green-400 bg-green-900/20 border-green-900/50'}`}>
-                  &gt; {yaraResult}
+                <div className={`mt-2 text-[10px] font-bold p-2 border rounded flex items-center justify-between ${yaraResult.includes('hit') ? 'text-red-400 bg-red-900/20 border-red-900/50' : 'text-green-400 bg-green-900/20 border-green-900/50'}`}>
+                  <span>&gt; {yaraResult}</span>
+                  <button onClick={() => { navigator.clipboard.writeText(yaraResult); setCopiedYara(true); setTimeout(() => setCopiedYara(false), 1500); }} className="text-[9px] opacity-60 hover:opacity-100 ml-2 shrink-0">{copiedYara ? 'COPIED' : 'COPY'}</button>
                 </div>
               )}
 
