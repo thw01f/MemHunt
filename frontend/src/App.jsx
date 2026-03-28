@@ -107,34 +107,27 @@ export default function App() {
   // Terminal auto-scroll on every new log
   useEffect(() => { terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [logs]);
 
-  // ForceGraph dynamic resize
+  // ForceGraph dynamic resize — runs once; ResizeObserver handles all future changes
   useEffect(() => {
     const handleResize = () => {
-      if (graphContainerRef.current) {
-        setGraphDimensions({
-          width: graphContainerRef.current.offsetWidth,
-          height: graphContainerRef.current.offsetHeight
-        });
-      }
+      if (!graphContainerRef.current) return;
+      const w = graphContainerRef.current.offsetWidth;
+      const h = graphContainerRef.current.offsetHeight;
+      // Never set 0-dimension — that blanks the canvas permanently
+      if (w > 0 && h > 0) setGraphDimensions({ width: w, height: h });
     };
     window.addEventListener('resize', handleResize);
-    const ro = new ResizeObserver(() => {
-      if (graphContainerRef.current) handleResize();
-    });
-
+    const ro = new ResizeObserver(() => handleResize());
     if (graphContainerRef.current) {
       ro.observe(graphContainerRef.current);
-      // Staggered sync for absolute stabilization across flex re-calc
       handleResize();
-      setTimeout(handleResize, 50);
       setTimeout(handleResize, 150);
-      setTimeout(handleResize, 500);
     }
     return () => {
       window.removeEventListener('resize', handleResize);
       ro.disconnect();
     };
-  }, [activeTab]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Boot: Load workspace config + restore last session ──────────────
   useEffect(() => {
@@ -1456,8 +1449,9 @@ export default function App() {
                 </div>
               </div>
             )}
-            {/* ForceGraph stays mounted to preserve simulation positions — hidden via CSS when tree view or other tab active */}
-            <div style={{ display: activeTab === 'graph' && !showProcessTree ? 'block' : 'none' }} className="absolute inset-0">
+            {/* ForceGraph stays mounted to preserve simulation positions — hidden via CSS when tree view or other tab active.
+                Use visibility:hidden not display:none to avoid 0-dimension resize events and canvas context loss. */}
+            <div style={{ visibility: activeTab === 'graph' && !showProcessTree ? 'visible' : 'hidden', pointerEvents: activeTab === 'graph' && !showProcessTree ? 'auto' : 'none' }} className="absolute inset-0">
               {graphData.nodes.length === 0 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
                     <div className="relative mb-6">
