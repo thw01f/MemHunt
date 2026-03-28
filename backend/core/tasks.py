@@ -239,34 +239,68 @@ def _run_capa(carve_file: Path) -> list:
 
 
 def _run_floss(carve_file: Path) -> list:
-    """Run FLOSS and return list of interesting strings.
-    FLOSS flag is '--no static --' NOT '--no-static-strings' (which does not exist).
-    Use JSON output for structured parsing.
+    """Run FLOSS and return decoded/stack/tight strings.
+    Tries JSON mode first; falls back to plain text if JSON is unavailable.
     """
+    def _parse_text(stdout: str) -> list:
+        """Filter meaningful strings from FLOSS plain-text output."""
+        results = []
+        for line in stdout.splitlines():
+            line = line.strip()
+            # Skip FLOSS progress/header lines
+            if not line or line.startswith(("FLOSS", "INFO", "WARNING", "Finished", "[", "=")):
+                continue
+            if len(line) > 8:
+                results.append(line)
+        return results[:15]
+
+    # Attempt 1: JSON mode with --no static (skip static, keep decoded/stack/tight)
     try:
-        # -j = JSON output; --no static = skip static strings; -- separates flags from file
         res = subprocess.run(
             ["floss", "-j", "--no", "static", "--", str(carve_file)],
             capture_output=True, text=True, timeout=120
         )
-        if res.returncode != 0:
-            return []
-        data = json.loads(res.stdout)
-        strings_sec = data.get("strings", {})
-        raw = (
-            strings_sec.get("stack_strings", []) +
-            strings_sec.get("decoded_strings", []) +
-            strings_sec.get("tight_strings", [])
+        if res.returncode == 0 and res.stdout.strip().startswith("{"):
+            data = json.loads(res.stdout)
+            strings_sec = data.get("strings", {})
+            raw = (
+                strings_sec.get("stack_strings", []) +
+                strings_sec.get("decoded_strings", []) +
+                strings_sec.get("tight_strings", [])
+            )
+            results = []
+            for s in raw:
+                val = s.get("string", "") if isinstance(s, dict) else str(s)
+                if len(val) > 8:
+                    results.append(val)
+            if results:
+                return results[:15]
+    except Exception:
+        pass
+
+    # Attempt 2: Plain text mode — all string types, filter manually
+    try:
+        res = subprocess.run(
+            ["floss", "--no", "static", "--", str(carve_file)],
+            capture_output=True, text=True, timeout=120
         )
-        results = []
-        for s in raw:
-            val = s.get("string", "") if isinstance(s, dict) else str(s)
-            if len(val) > 8:
-                results.append(val)
-        return results[:15]
+        if res.returncode == 0 and res.stdout.strip():
+            return _parse_text(res.stdout)
+    except Exception:
+        pass
+
+    # Attempt 3: Bare run (some FLOSS versions need no flags)
+    try:
+        res = subprocess.run(
+            ["floss", str(carve_file)],
+            capture_output=True, text=True, timeout=120
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return _parse_text(res.stdout)
     except Exception as e:
-        logger.error(f"floss failed: {e}")
-        return []
+        logger.error(f"floss all attempts failed for {carve_file.name}: {e}")
+
+    return []
 
 
 def _extract_rootkit_indicators(telemetry: dict, detected_os: str) -> dict:
