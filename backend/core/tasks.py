@@ -303,6 +303,62 @@ def _run_floss(carve_file: Path) -> list:
     return []
 
 
+def _calc_entropy(file_path: Path) -> float:
+    """Calculate Shannon entropy of a file (0=uniform, 8=random/encrypted)."""
+    import math
+    try:
+        data = file_path.read_bytes()
+        if not data:
+            return 0.0
+        counts = [0] * 256
+        for b in data:
+            counts[b] += 1
+        entropy = 0.0
+        for c in counts:
+            if c:
+                p = c / len(data)
+                entropy -= p * math.log2(p)
+        return round(entropy, 3)
+    except Exception:
+        return 0.0
+
+
+def _detect_hidden_processes(dump_path: str, detected_os: str) -> set:
+    """Compare pslist vs psscan. Returns set of PIDs hidden from pslist."""
+    if detected_os != "windows":
+        return set()
+    pslist_pids = set()
+    psscan_pids = set()
+    for row in _run_vol_plugin(dump_path, "windows.pslist.PsList"):
+        p = _pid(row)
+        if p:
+            pslist_pids.add(p)
+    for row in _run_vol_plugin(dump_path, "windows.psscan.PsScan"):
+        p = _pid(row)
+        if p:
+            psscan_pids.add(p)
+    hidden = psscan_pids - pslist_pids
+    if hidden:
+        broadcast_log(f"ROOTKIT: {len(hidden)} hidden process(es) detected (psscan vs pslist): PIDs {list(hidden)[:5]}", "WARNING")
+    return hidden
+
+
+def _send_webhook(webhook_url: str, dump_id: str, verdict: str, risk: float):
+    """POST verdict to configured webhook URL."""
+    if not webhook_url:
+        return
+    try:
+        import urllib.request, json as _json
+        payload = _json.dumps({"event": "analysis_complete", "dump_id": dump_id,
+                               "verdict": verdict, "risk_score": risk}).encode()
+        req = urllib.request.Request(webhook_url, data=payload,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=5)
+        broadcast_log(f"Webhook notification sent to {webhook_url}")
+    except Exception as e:
+        logger.error(f"Webhook failed: {e}")
+
+
 def _extract_rootkit_indicators(telemetry: dict, detected_os: str) -> dict:
     """Aggregate rootkit/hook signals from stealth plugin output."""
     indicators = {
@@ -399,6 +455,9 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
 
     # ── Phase 2b: Rootkit Analysis ────────────────────────────────────────────
     rootkit = _extract_rootkit_indicators(telemetry, detected_os)
+
+    # ── Phase 2c: Hidden Process Detection (Windows only) ────────────────────
+    hidden_pids = _detect_hidden_processes(dump_path, detected_os)
 
     # Build parent map from pstree (more accurate than pslist PPID)
     parent_map: dict = {}
@@ -510,17 +569,20 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         verdict_data = lucy_engine.score_process(features)
 
         # Adaptive deep-dive on suspicious processes
+        carve_file_for_entropy = next((f for f in carved_files if str(pid) in f.name), None)
         if verdict_data["score"] > 0.4 or features["has_injection"]:
-            carve_file = next((f for f in carved_files if str(pid) in f.name), None)
-            if carve_file:
+            if carve_file_for_entropy:
                 broadcast_log(f"Deep analysis: {name} (PID {pid})")
                 insights = {
-                    "capa":  _run_capa(carve_file),
-                    "floss": _run_floss(carve_file),
+                    "capa":  _run_capa(carve_file_for_entropy),
+                    "floss": _run_floss(carve_file_for_entropy),
                 }
                 features["capa_count"] = len(insights["capa"])
                 verdict_data = lucy_engine.score_process(features)
                 binary_insights[pid] = insights
+
+        # Entropy of carved segment (if available)
+        entropy_val = _calc_entropy(carve_file_for_entropy) if carve_file_for_entropy else 0.0
 
         process_scores.append(verdict_data["score"])
 
@@ -542,6 +604,8 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             "RootkitHooks":    (rootkit["ssdt_hooks"] + rootkit["syscall_hooks"] +
                                 rootkit["idt_hooks"] + rootkit["afinfo_hooks"]),
             "SuspiciousServices": rootkit["suspicious_services"][:5],
+            "IsHidden":       pid in hidden_pids,
+            "Entropy":        entropy_val,
         }
         neo4j_conn.insert_process(dump_id, pid, ppid, name, metadata)
 
@@ -594,6 +658,14 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         broadcast_log(f"Case file saved: {dump_id}.json")
     except Exception as e:
         logger.error(f"Case file save failed: {e}")
+
+    # ── Webhook Notification ──────────────────────────────────────────────────
+    try:
+        webhook_url = redis_client.get("memhunt:webhook_url") or ""
+        if verdict_label == "MALICIOUS":
+            _send_webhook(webhook_url, dump_id, verdict_label, risk_pct)
+    except Exception as e:
+        logger.error(f"Webhook notification error: {e}")
 
     self.update_state(state='SUCCESS', meta={'progress': 100})
     return {

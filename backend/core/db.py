@@ -45,7 +45,9 @@ class Neo4jConnection:
             p.os = $os,
             p.bash_history = $bash_history,
             p.rootkit_hooks = $rootkit_hooks,
-            p.suspicious_libs = $suspicious_libs
+            p.suspicious_libs = $suspicious_libs,
+            p.is_hidden = $is_hidden,
+            p.entropy = $entropy
           ON MATCH SET
             p.score = $score,
             p.verdict = $verdict,
@@ -55,7 +57,9 @@ class Neo4jConnection:
             p.os = $os,
             p.bash_history = $bash_history,
             p.rootkit_hooks = $rootkit_hooks,
-            p.suspicious_libs = $suspicious_libs
+            p.suspicious_libs = $suspicious_libs,
+            p.is_hidden = $is_hidden,
+            p.entropy = $entropy
         MERGE (dump)-[:CONTAINS]->(p)
 
         WITH p
@@ -80,6 +84,8 @@ class Neo4jConnection:
                     bash_history=meta.get("BashHistory", []),
                     rootkit_hooks=meta.get("RootkitHooks", 0),
                     suspicious_libs=meta.get("SuspiciousLibs", []),
+                    is_hidden=meta.get("IsHidden", False),
+                    entropy=meta.get("Entropy", 0.0),
                 )
         except Exception as e:
             logger.error(f"Error inserting process {pid}: {e}")
@@ -327,6 +333,92 @@ class Neo4jConnection:
         except Exception as e:
             logger.error(f"Error fetching graph data: {e}")
             return {"nodes": [], "links": []}
+
+    def save_annotation(self, dump_id: str, pid: int, note: str, tag: str = ""):
+        if not self.driver: return
+        query = """
+        MERGE (p:Process {pid: $pid, dump_id: $dump_id})
+        SET p.annotation = $note, p.tag = $tag
+        """
+        try:
+            with self.driver.session() as s:
+                s.run(query, dump_id=dump_id, pid=pid, note=note, tag=tag)
+        except Exception as e:
+            logger.error(f"Annotation save error: {e}")
+
+    def get_annotation(self, dump_id: str, pid: int) -> dict:
+        if not self.driver: return {}
+        query = "MATCH (p:Process {pid: $pid, dump_id: $dump_id}) RETURN p.annotation as note, p.tag as tag"
+        try:
+            with self.driver.session() as s:
+                r = s.run(query, dump_id=dump_id, pid=pid).single()
+                if r:
+                    return {"note": r["note"] or "", "tag": r["tag"] or ""}
+        except Exception as e:
+            logger.error(f"Annotation fetch error: {e}")
+        return {}
+
+    def get_attack_matrix(self, dump_id: str) -> dict:
+        """Aggregate CAPA hits into a MITRE ATT&CK technique frequency map."""
+        if not self.driver: return {}
+        query = "MATCH (p:Process {dump_id: $dump_id}) WHERE p.capa_hits IS NOT NULL RETURN p.capa_hits as hits, p.name as name, p.pid as pid"
+        matrix = {}  # technique_id -> {count, name, pids}
+        try:
+            with self.driver.session() as s:
+                for r in s.run(query, dump_id=dump_id):
+                    hits = r["hits"] or []
+                    for hit in hits:
+                        tid = hit.split(" - ")[0] if " - " in hit else hit
+                        tech = hit.split(" - ")[1] if " - " in hit else hit
+                        if tid not in matrix:
+                            matrix[tid] = {"technique": tech, "count": 0, "pids": []}
+                        matrix[tid]["count"] += 1
+                        if r["pid"] not in matrix[tid]["pids"]:
+                            matrix[tid]["pids"].append(r["pid"])
+        except Exception as e:
+            logger.error(f"ATT&CK matrix error: {e}")
+        return matrix
+
+    def get_hidden_processes(self, dump_id: str) -> list:
+        """Return processes flagged as hidden (not in pslist but found in psscan)."""
+        if not self.driver: return []
+        query = "MATCH (p:Process {dump_id: $dump_id}) WHERE p.is_hidden = true RETURN p"
+        results = []
+        try:
+            with self.driver.session() as s:
+                for r in s.run(query, dump_id=dump_id):
+                    results.append(dict(r["p"]))
+        except Exception as e:
+            logger.error(f"Hidden process query error: {e}")
+        return results
+
+    def get_diff(self, dump_id1: str, dump_id2: str) -> dict:
+        """Compare two dumps: processes only in dump1, only in dump2, in both."""
+        if not self.driver: return {}
+        def get_procs(dump_id):
+            q = "MATCH (p:Process {dump_id: $dump_id}) RETURN p.name as name, p.pid as pid, p.score as score, p.is_malicious as mal"
+            with self.driver.session() as s:
+                return {r["pid"]: {"name": r["name"], "pid": r["pid"],
+                                   "score": float(r["score"] or 0),
+                                   "is_malicious": r["mal"]} for r in s.run(q, dump_id=dump_id)}
+        try:
+            p1 = get_procs(dump_id1)
+            p2 = get_procs(dump_id2)
+            only_in_1 = [v for k, v in p1.items() if k not in p2]
+            only_in_2 = [v for k, v in p2.items() if k not in p1]
+            in_both_changed = []
+            for pid in set(p1) & set(p2):
+                s1, s2 = p1[pid]["score"], p2[pid]["score"]
+                if abs(s1 - s2) > 5:
+                    in_both_changed.append({"pid": pid, "name": p1[pid]["name"],
+                                            "score_before": s1, "score_after": s2})
+            return {"dump1": dump_id1, "dump2": dump_id2,
+                    "only_in_dump1": only_in_1, "only_in_dump2": only_in_2,
+                    "score_changes": in_both_changed}
+        except Exception as e:
+            logger.error(f"Diff error: {e}")
+            return {}
+
 
 # Singleton instance
 neo4j_conn = Neo4jConnection()
