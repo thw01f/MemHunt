@@ -322,6 +322,7 @@ export default function App() {
   const [pluginTriage, setPluginTriage] = useState(true);
   const [pluginNetwork, setPluginNetwork] = useState(true);
   const [pluginStealth, setPluginStealth] = useState(true);
+  const [customPlugin, setCustomPlugin] = useState('');
   const [hexLines, setHexLines] = useState([]);
   const [showExplorer, setShowExplorer] = useState(false);
   const [explorerDirs, setExplorerDirs] = useState([]);
@@ -509,6 +510,7 @@ export default function App() {
     formData.append("triage", pluginTriage);
     formData.append("network", pluginNetwork);
     formData.append("stealth", pluginStealth);
+    if (customPlugin.trim()) formData.append("custom_plugin", customPlugin.trim());
 
     try {
       const res = await axios.post(`${API_URL}/api/v1/ingest`, formData, {
@@ -987,7 +989,7 @@ export default function App() {
             </div>
 
             <div className="mb-4 bg-[#0D1117]/50 p-2 rounded-xl border border-white/5 backdrop-blur-sm shadow-inner group-focus-within:border-green-500/50 transition-all">
-              <input type="text" placeholder="Custom Plugin (e.g. windows.registry.printkey)" className="w-full bg-transparent text-green-400 text-[10px] p-2 rounded outline-none font-mono placeholder:text-gray-700" />
+              <input type="text" placeholder="Custom Plugin (e.g. windows.registry.printkey)" value={customPlugin} onChange={(e) => setCustomPlugin(e.target.value)} className="w-full bg-transparent text-green-400 text-[10px] p-2 rounded outline-none font-mono placeholder:text-gray-700" />
             </div>
 
             <button

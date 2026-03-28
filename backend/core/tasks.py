@@ -104,6 +104,9 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         plugins.append(f"{detected_os}.netscan" if detected_os == "windows" else "linux.netstat")
     if settings.get("stealth"):
         plugins.append(f"{detected_os}.malfind")
+    if settings.get("custom_plugin"):
+        plugins.append(settings["custom_plugin"])
+        broadcast_log(f"Custom plugin queued: {settings['custom_plugin']}")
 
     telemetry = {}
     for i, plugin in enumerate(plugins):

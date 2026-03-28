@@ -200,6 +200,7 @@ async def ingest_dump(
     triage: bool = Form(True),
     network: bool = Form(True),
     stealth: bool = Form(True),
+    custom_plugin: str = Form(""),
 ):
     dump_dir = workspace_path("dumps")
     safe_name = f"{int(time.time())}_{file.filename.replace(' ', '_')}"
@@ -207,7 +208,7 @@ async def ingest_dump(
     try:
         with open(target, "wb+") as buffer:
             shutil.copyfileobj(file.file, buffer)
-        settings = {"triage": triage, "network": network, "stealth": stealth}
+        settings = {"triage": triage, "network": network, "stealth": stealth, "custom_plugin": custom_plugin}
         task = process_memory_dump.delay(str(target.absolute()), settings)
         save_session(task.id, safe_name, "PENDING")
         return {
