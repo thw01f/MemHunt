@@ -35,8 +35,8 @@ def _run_vol_plugin(dump_file_path: str, plugin: str) -> list:
     """Run a Volatility 3 plugin and return parsed JSON rows."""
     broadcast_log(f"Executing Volatility 3: {plugin}")
     try:
-        # Volatility CRITICAL: always use "-r json" flag
-        cmd = ["vol", "-f", dump_file_path, "-r", "json", plugin]
+        # Volatility CRITICAL: always use "-r json" flag; -s points to ISF symbol files
+        cmd = ["vol", "-f", dump_file_path, "-s", "/app/symbols", "-r", "json", plugin]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         
         if res.returncode != 0:
@@ -133,7 +133,7 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     malfind_key = f"{detected_os}.malfind"
     if telemetry.get(malfind_key):
         broadcast_log(f"Carving {len(telemetry[malfind_key])} injected memory segments...")
-        cmd = ["vol", "-f", dump_path, "-o", str(carve_dir), "-r", "json", malfind_key, "--dump"]
+        cmd = ["vol", "-f", dump_path, "-s", "/app/symbols", "-o", str(carve_dir), "-r", "json", malfind_key, "--dump"]
         subprocess.run(cmd, capture_output=True, timeout=180)
 
     # ── Phase 4: Initial Scoring & Adaptive Enrichment ─────────────────────
