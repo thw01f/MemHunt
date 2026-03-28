@@ -1525,6 +1525,10 @@ export default function App() {
                       if (n.x !== undefined && n.y !== undefined)
                         nodePositionCache.current[n.id] = { x: n.x, y: n.y };
                     });
+                    // Keep the render loop alive after physics stops.
+                    // Without this, pauseAnimation() is called internally; any subsequent
+                    // React re-render clears the canvas and it never repaints (blank graph).
+                    graphRef.current.resumeAnimation();
                   }}
 
                   nodeCanvasObject={(node, ctx, globalScale) => {
