@@ -174,10 +174,7 @@ class Neo4jConnection:
         
     def get_vad_blocks(self, dump_id: str):
         if not self.driver: return []
-        import random
-        # VAD blocks represent physical memory allocations parsed from malfind/vadinfo
-        # We simulate a dense memory map for malicious processes
-        query = "MATCH (p:Process {dump_id: $dump_id}) RETURN p"
+        query = "MATCH (p:Process {dump_id: $dump_id}) RETURN p ORDER BY p.pid ASC"
         blocks = []
         try:
             with self.driver.session() as session:
@@ -185,24 +182,28 @@ class Neo4jConnection:
                 for idx, r in enumerate(res):
                     p = r["p"]
                     is_mal = p.get("is_malicious", False)
-                    
-                    # Generate blocks for this process
-                    # Malicious processes get more RWX segments
+                    rwx_count = int(p.get("rwx_segments", 0))
+                    capa_count = len(p.get("capa_hits", []) or [])
+
                     num_blocks = 64 if is_mal else 32
+
                     for b in range(num_blocks):
-                        # 10% chance of RWX if malicious, 1% if not
-                        rwx_chance = 0.15 if is_mal else 0.01
-                        is_rwx = random.random() < rwx_chance
-                        is_rw = not is_rwx and random.random() < 0.4
-                        
                         addr = 0x400000 + (idx * 0x1000000) + (b * 0x1000)
-                        prot = "PAGE_EXECUTE_READWRITE" if is_rwx else ("PAGE_READWRITE" if is_rw else "PAGE_READONLY")
-                        
+                        # RWX blocks: placed at deterministic positions
+                        # based on how many rwx_segments were actually found
+                        is_rwx = (rwx_count > 0) and (b < rwx_count)
+                        # RW blocks: capa hits imply more modified pages
+                        is_rw = (not is_rwx) and is_mal and (b < (capa_count * 4 + 8))
+                        prot = (
+                            "PAGE_EXECUTE_READWRITE" if is_rwx else
+                            "PAGE_READWRITE" if is_rw else
+                            "PAGE_READONLY"
+                        )
                         blocks.append({
                             "title": f"0x{addr:08X} - {prot} (PID: {p['pid']} {p['name']})",
                             "is_rwx": is_rwx,
                             "is_rw": is_rw,
-                            "pid": p['pid']
+                            "pid": p["pid"],
                         })
         except Exception as e:
             logger.error(f"VAD Fetch Error: {e}")
