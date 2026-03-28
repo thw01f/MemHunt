@@ -52,20 +52,25 @@ def _run_vol_plugin(dump_file_path: str, plugin: str) -> list:
         return []
 
 def _detect_os(dump_file_path: str) -> str:
-    """Two-pass OS fingerprint: windows.info.Info first, banners.Banners fallback."""
+    """Three-pass OS fingerprint: extension check → windows.info.Info → banners.Banners fallback."""
     broadcast_log("Probing memory image for OS fingerprint...")
-    # Pass 1: windows.info.Info — fast, definitive for Windows images
+    # Pass 0: Extension-based — .lime is always Linux (LiME kernel module)
+    ext = Path(dump_file_path).suffix.lower()
+    if ext == ".lime":
+        broadcast_log("OS fingerprint: LINUX (LiME format detected)")
+        return "linux"
+    # Pass 1: windows.info.Info — check for actual OS info in JSON output
     try:
         cmd = ["vol", "-f", dump_file_path, "-r", "json", "windows.info.Info"]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        if res.returncode == 0 and res.stdout.strip():
+        if res.returncode == 0 and "[" in res.stdout and "NtMajorVersion" in res.stdout:
             broadcast_log("OS fingerprint: WINDOWS (via windows.info)")
             return "windows"
     except Exception as e:
         logger.error(f"windows.info probe failed: {e}")
     # Pass 2: banners.Banners — handles Linux and ambiguous images
     try:
-        cmd = ["vol", "-f", dump_file_path, "banners.Banners"]
+        cmd = ["vol", "-f", dump_file_path, "-r", "json", "banners.Banners"]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         if "linux" in res.stdout.lower():
             broadcast_log("OS fingerprint: LINUX (via banners.Banners)")
@@ -136,8 +141,8 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     
     pslist_key = f"{detected_os}.pslist"
     netscan_key = f"{detected_os}.netscan" if detected_os == "windows" else "linux.netstat"
-    malfind_pids = {p.get("PID") for p in telemetry.get(malfind_key, []) if p.get("PID")}
-    network_pids = {p.get("PID") for p in telemetry.get(netscan_key, []) if p.get("PID")}
+    malfind_pids = {p.get("PID") or p.get("Pid") for p in telemetry.get(malfind_key, []) if p.get("PID") or p.get("Pid")}
+    network_pids = {p.get("PID") or p.get("Pid") for p in telemetry.get(netscan_key, []) if p.get("PID") or p.get("Pid")}
     
     binary_insights = {}
     carved_files = list(carve_dir.glob("*.dmp"))
@@ -211,14 +216,17 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         neo4j_conn.insert_process(dump_id, pid, ppid, name, metadata)
 
     # Sync Network Connections
+    # Windows netscan uses ForeignAddr/ForeignPort; Linux netstat uses RemoteAddr/RemotePort
     for conn in telemetry.get(netscan_key, []):
-        pid = conn.get("PID")
+        pid = conn.get("PID") or conn.get("Pid")
         if not pid:
             continue
+        remote_addr = conn.get("ForeignAddr") or conn.get("RemoteAddr", "0.0.0.0")
+        remote_port = conn.get("ForeignPort") or conn.get("RemotePort", 0)
         neo4j_conn.insert_network_connection(
             dump_id, pid,
             conn.get("LocalAddr", "0.0.0.0"), conn.get("LocalPort", 0),
-            conn.get("ForeignAddr", "0.0.0.0"), conn.get("ForeignPort", 0),
+            remote_addr, remote_port,
             conn.get("Proto", "TCP")
         )
 
