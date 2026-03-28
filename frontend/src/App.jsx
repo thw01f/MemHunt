@@ -60,6 +60,7 @@ export default function App() {
   const yaraInputRef = useRef(null); // YARA textarea ref
   const [graphSearch, setGraphSearch] = useState(''); // Graph node search filter
   const nodePositionCache = useRef({}); // Persist node x/y across filter/mode changes
+  const graphRef = useRef(null); // ForceGraph2D instance — used to snapshot positions before mode changes
   const [copiedFloss, setCopiedFloss] = useState(false); // Copy FLOSS feedback
   const [copiedYara, setCopiedYara] = useState(false); // Copy YARA result feedback
   const graphContainerRef = useRef(null); // Dynamic graph sizing
@@ -257,6 +258,23 @@ export default function App() {
 
     setFilteredGraphData({ nodes: finalNodes, links: finalLinks });
   }, [graphData, graphMode, graphSearch]);
+
+  // Snapshot all current node positions from the live graph instance before any data change
+  const snapshotPositions = () => {
+    if (!graphRef.current) return;
+    try {
+      const liveData = graphRef.current.graphData();
+      (liveData?.nodes || []).forEach(n => {
+        if (n.x !== undefined && n.y !== undefined)
+          nodePositionCache.current[n.id] = { x: n.x, y: n.y };
+      });
+    } catch {}
+  };
+
+  const toggleGraphMode = () => {
+    snapshotPositions();
+    setGraphMode(prev => prev === 'all' ? 'threats' : 'all');
+  };
 
   const updateHighlights = useCallback((node) => {
     setHighlightNodes(new Set());
@@ -1338,7 +1356,7 @@ export default function App() {
                 Blast Radius Mode
                 <div
                   className={`w-8 h-4 rounded-full flex items-center p-1 cursor-pointer transition-colors ${graphMode === 'threats' ? 'bg-red-500 justify-end' : 'bg-[#30363d] justify-start'}`}
-                  onClick={() => setGraphMode(graphMode === 'all' ? 'threats' : 'all')}
+                  onClick={toggleGraphMode}
                 >
                   <div className="w-3 h-3 bg-white rounded-full shadow-md"></div>
                 </div>
@@ -1448,10 +1466,12 @@ export default function App() {
                   </div>
                 )}
                 <ForceGraph2D
+                  ref={graphRef}
                   graphData={filteredGraphData}
                   width={graphDimensions.width}
                   height={graphDimensions.height}
                   nodeRelSize={7}
+                  warmupTicks={0}
 
                   // Forensic Palette: Type & Hierarchy Aware
                   nodeColor={n => {
