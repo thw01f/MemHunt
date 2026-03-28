@@ -300,10 +300,98 @@ export default function App() {
     }
   }, [graphData]);
 
-  const handleNodeHover = (node) => {
+  const handleNodeHover = useCallback((node) => {
     setHoverNode(node || null);
     // updateHighlights removed as per user request (click-exclusive)
-  };
+  }, []);
+
+  // ── Memoised ForceGraph2D rendering callbacks ──────────────────────
+  // These MUST be stable refs. Recreating them on every parent render
+  // (e.g. from a WebSocket log message) causes force-graph to call
+  // _renderFrame() after the animation loop has stopped, clearing the
+  // canvas without repainting → blank graph.
+
+  const fgNodeColor = useCallback((n) => {
+    const isHighlighted = highlightNodes.has(n.id);
+    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.2)';
+    if (n.score > 75) return '#ff4b4b';
+    if (n.score > 40) return '#f0ad4e';
+    if (n.type === 'Network Socket') return '#bf7af0';
+    if (isHighlighted) return '#22c55e';
+    switch (n.forensicRole) {
+      case 'ROOT': return '#1dfd60';
+      case 'INTERMEDIATE': return '#6366f1';
+      case 'LEAF': return '#94a3b8';
+      default: return '#d1d5db';
+    }
+  }, [highlightNodes]);
+
+  const fgLinkColor = useCallback((l) => {
+    const isHighlighted = highlightLinks.has(l);
+    if (highlightLinks.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.1)';
+    return isHighlighted ? 'rgba(34, 197, 94, 0.8)' : 'rgba(150, 150, 150, 0.25)';
+  }, [highlightLinks]);
+
+  const fgLinkWidth = useCallback((l) => highlightLinks.has(l) ? 3 : 1.2, [highlightLinks]);
+  const fgLinkParticles = useCallback((l) => highlightLinks.has(l) ? 4 : 0, [highlightLinks]);
+  const fgNodeVisibility = useCallback((n) => !n._blastHidden, []);
+  const fgLinkVisibility = useCallback((l) => !l._blastHidden, []);
+
+  const fgNodeCanvasObject = useCallback((node, ctx, globalScale) => {
+    const score = node.score || 0;
+    const isThreat = score > 75;
+    const isSelected = selectedNode?.id === node.id;
+    const isHighlighted = highlightNodes.has(node.id);
+    const isDimmed = (highlightNodes.size > 0 && !isHighlighted) || node._dimmed;
+    const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
+    const opacity = isDimmed ? 0.35 : 1;
+    if ((isThreat || isHighlighted) && !isDimmed) {
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
+      ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(34, 197, 94, 0.1)';
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
+    ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(34, 197, 94, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
+    ctx.fill();
+    if (isSelected && !isDimmed) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2 / globalScale;
+      ctx.stroke();
+    }
+    if (!isDimmed || globalScale > 0.8) {
+      const label = `${node.name}${isSelected ? ` [PID: ${node.pid || '?'}]` : ''}`;
+      const fontSize = (isSelected ? 16 : 13) / globalScale;
+      ctx.font = `${isSelected ? '900 ' : 'bold '}${fontSize}px Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0,0,0,0.8)';
+      ctx.shadowBlur = 4;
+      const textOpacity = isDimmed ? 0.45 : 1;
+      ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${textOpacity})` : (isHighlighted ? `rgba(255, 255, 255, 1)` : `rgba(220, 220, 220, ${textOpacity})`);
+      ctx.fillText(label, node.x, node.y + size + (4 / globalScale));
+      ctx.shadowBlur = 0;
+    }
+  }, [selectedNode, highlightNodes]);
+
+  const fgOnBackgroundClick = useCallback(() => {
+    setSelectedNode(null);
+    updateHighlights(null);
+  }, [updateHighlights]);
+
+  const fgOnNodeDragEnd = useCallback((node) => {
+    nodePositionCache.current[node.id] = { x: node.x, y: node.y };
+    handleNodeHover(null);
+  }, [handleNodeHover]);
+
+  const fgOnEngineStop = useCallback(() => {
+    if (!graphRef.current) return;
+    graphRef.current.graphData().nodes.forEach(n => {
+      if (n.x !== undefined && n.y !== undefined)
+        nodePositionCache.current[n.id] = { x: n.x, y: n.y };
+    });
+  }, []);
 
   const loadAnnotation = async (pid) => {
     if (!dumpIdRef.current || !pid) return;
@@ -1474,112 +1562,21 @@ export default function App() {
                   height={graphDimensions.height}
                   nodeRelSize={7}
                   warmupTicks={0}
-                  nodeVisibility={n => !n._blastHidden}
-                  linkVisibility={l => !l._blastHidden}
-
-                  // Forensic Palette: Type & Hierarchy Aware
-                  nodeColor={n => {
-                    const isHighlighted = highlightNodes.has(n.id);
-                    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.2)'; // More visible passive state
-
-                    if (n.score > 75) return '#ff4b4b'; // Priority 1: Threat Red
-                    if (n.score > 40) return '#f0ad4e'; // Priority 2: Warning Amber
-                    if (n.type === 'Network Socket') return '#bf7af0'; // Protocol Purple
-
-                    if (isHighlighted) return '#22c55e'; // Priority 3: Active Focus (Neon Green)
-
-                    // Priority 4: Hierarchy Role (Click-Exclusive Focus or Default View)
-                    switch (n.forensicRole) {
-                      case 'ROOT': return '#1dfd60';         // Neon Green (Ancestors)
-                      case 'INTERMEDIATE': return '#6366f1'; // Electric Indigo (Supervisors)
-                      case 'LEAF': return '#94a3b8';         // Muted Steel (Children)
-                      default: return '#d1d5db';             // Standalone / Non-Process
-                    }
-                  }}
-
-                  linkColor={l => {
-                    const isHighlighted = highlightLinks.has(l);
-                    if (highlightLinks.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.1)'; // Reduced dimmed alpha
-                    return isHighlighted ? 'rgba(34, 197, 94, 0.8)' : 'rgba(150, 150, 150, 0.25)'; // Higher contrast Green highlight / Muted passive
-                  }}
-
-                  linkWidth={l => highlightLinks.has(l) ? 3 : 1.2} // Reduced thicknesses
-                  linkDirectionalParticles={l => highlightLinks.has(l) ? 4 : 0}
+                  nodeVisibility={fgNodeVisibility}
+                  linkVisibility={fgLinkVisibility}
+                  nodeColor={fgNodeColor}
+                  linkColor={fgLinkColor}
+                  linkWidth={fgLinkWidth}
+                  linkDirectionalParticles={fgLinkParticles}
                   linkDirectionalParticleWidth={1.5}
-
                   backgroundColor="#000000"
                   onNodeClick={handleNodeClick}
-                  onBackgroundClick={() => {
-                    setSelectedNode(null);
-                    updateHighlights(null);
-                  }}
+                  onBackgroundClick={fgOnBackgroundClick}
                   onNodeHover={handleNodeHover}
                   onNodeDrag={handleNodeHover}
-                  onNodeDragEnd={node => {
-                    nodePositionCache.current[node.id] = { x: node.x, y: node.y };
-                    handleNodeHover(null);
-                  }}
-                  onEngineStop={() => {
-                    if (!graphRef.current) return;
-                    graphRef.current.graphData().nodes.forEach(n => {
-                      if (n.x !== undefined && n.y !== undefined)
-                        nodePositionCache.current[n.id] = { x: n.x, y: n.y };
-                    });
-                    // Keep the render loop alive after physics stops.
-                    // Without this, pauseAnimation() is called internally; any subsequent
-                    // React re-render clears the canvas and it never repaints (blank graph).
-                    graphRef.current.resumeAnimation();
-                  }}
-
-                  nodeCanvasObject={(node, ctx, globalScale) => {
-                    const score = node.score || 0;
-                    const isThreat = score > 75;
-                    const isSelected = selectedNode?.id === node.id;
-                    const isHighlighted = highlightNodes.has(node.id);
-                    const isDimmed = (highlightNodes.size > 0 && !isHighlighted) || node._dimmed;
-
-                    const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
-                    const opacity = isDimmed ? 0.35 : 1;
-
-                    // Glow for threats or highlighted nodes
-                    if ((isThreat || isHighlighted) && !isDimmed) {
-                      ctx.beginPath();
-                      ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
-                      ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(34, 197, 94, 0.1)';
-                      ctx.fill();
-                    }
-
-                    ctx.beginPath();
-                    ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
-                    ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(34, 197, 94, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
-                    ctx.fill();
-
-                    if (isSelected && !isDimmed) {
-                      ctx.strokeStyle = '#ffffff';
-                      ctx.lineWidth = 2 / globalScale;
-                      ctx.stroke();
-                    }
-
-                    // Labels - High Visibility (Always legible on black)
-                    if (!isDimmed || globalScale > 0.8) {
-                      const label = `${node.name}${isSelected ? ` [PID: ${node.pid || '?'}]` : ''}`;
-                      const fontSize = (isSelected ? 16 : 13) / globalScale;
-                      ctx.font = `${isSelected ? '900 ' : 'bold '}${fontSize}px Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
-                      ctx.textAlign = 'center';
-                      ctx.textBaseline = 'top';
-
-                      // Text shadow/glow for better legibility on black
-                      ctx.shadowColor = 'rgba(0,0,0,0.8)';
-                      ctx.shadowBlur = 4;
-
-                      const textOpacity = isDimmed ? 0.45 : 1;
-                      ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${textOpacity})` : (isHighlighted ? `rgba(255, 255, 255, 1)` : `rgba(220, 220, 220, ${textOpacity})`);
-                      ctx.fillText(label, node.x, node.y + size + (4 / globalScale));
-
-                      // Reset shadow for next draws
-                      ctx.shadowBlur = 0;
-                    }
-                  }}
+                  onNodeDragEnd={fgOnNodeDragEnd}
+                  onEngineStop={fgOnEngineStop}
+                  nodeCanvasObject={fgNodeCanvasObject}
                 />
             </div>
             {activeTab === 'attack' && (
