@@ -429,7 +429,7 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     for row in telemetry.get("windows.dlllist.DllList", []):
         p = _pid(row)
         if p:
-            dll_map.setdefault(p, []).append(row.get("Path") or row.get("Base") or "")
+            dll_map.setdefault(p, []).append(str(row.get("Path") or ""))
     for row in telemetry.get("linux.library_list.LibraryList", []):
         # linux.library_list uses "Pid" (capital P, lowercase id) not "PID"
         p = row.get("Pid") or row.get("PID")
@@ -577,6 +577,23 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             f"IDT={rootkit['idt_hooks']} | AfInfo={rootkit['afinfo_hooks']}",
             level="WARNING"
         )
+
+    # ── Persist case file so Case History shows real scores ──────────────────
+    try:
+        cases_dir = workspace_path("cases")
+        case_data = {
+            "dump_id":     dump_id,
+            "detected_os": detected_os,
+            "verdict":     {"risk_score": risk_pct, "classification": verdict_label},
+            "process_count": len(process_scores),
+            "rootkit_hooks": total_hooks,
+            "timestamp":   datetime.now().isoformat(),
+        }
+        with open(cases_dir / f"{dump_id}.json", "w") as f:
+            json.dump(case_data, f, indent=2)
+        broadcast_log(f"Case file saved: {dump_id}.json")
+    except Exception as e:
+        logger.error(f"Case file save failed: {e}")
 
     self.update_state(state='SUCCESS', meta={'progress': 100})
     return {
