@@ -76,10 +76,12 @@ export default function App() {
     setLoginLoading(true);
     setLoginError('');
     try {
-      const fd = new FormData();
-      fd.append('username', loginUser);
-      fd.append('password', loginPass);
-      const res = await axios.post(`${API_URL}/api/v1/auth/login`, fd);
+      const params = new URLSearchParams();
+      params.append('username', loginUser);
+      params.append('password', loginPass);
+      const res = await axios.post(`${API_URL}/api/v1/auth/login`, params, {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      });
       localStorage.setItem('mh_token', res.data.access_token);
       setToken(res.data.access_token);
     } catch (e) {
