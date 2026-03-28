@@ -52,17 +52,28 @@ def _run_vol_plugin(dump_file_path: str, plugin: str) -> list:
         return []
 
 def _detect_os(dump_file_path: str) -> str:
-    """Fingerprint target OS banner."""
+    """Two-pass OS fingerprint: windows.info.Info first, banners.Banners fallback."""
     broadcast_log("Probing memory image for OS fingerprint...")
+    # Pass 1: windows.info.Info — fast, definitive for Windows images
+    try:
+        cmd = ["vol", "-f", dump_file_path, "-r", "json", "windows.info.Info"]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if res.returncode == 0 and res.stdout.strip():
+            broadcast_log("OS fingerprint: WINDOWS (via windows.info)")
+            return "windows"
+    except Exception as e:
+        logger.error(f"windows.info probe failed: {e}")
+    # Pass 2: banners.Banners — handles Linux and ambiguous images
     try:
         cmd = ["vol", "-f", dump_file_path, "banners.Banners"]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-        output_lower = res.stdout.lower()
-        if "linux" in output_lower: return "linux"
-        return "windows"
+        if "linux" in res.stdout.lower():
+            broadcast_log("OS fingerprint: LINUX (via banners.Banners)")
+            return "linux"
     except Exception as e:
-        logger.error(f"Detection failed: {e}")
-        return "windows"
+        logger.error(f"banners.Banners probe failed: {e}")
+    broadcast_log("OS fingerprint: defaulting to WINDOWS")
+    return "windows"
 
 @celery_app.task(bind=True)
 def process_memory_dump(self, dump_path: str, settings: dict = None):
