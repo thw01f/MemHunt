@@ -509,6 +509,31 @@ async def fetch_models(_: dict = Depends(verify_token)):
         logger.error(f"Model Fetch Error: {e}")
         return {"status": "error", "message": str(e)}
 
+
+@app.post("/api/v1/models/train")
+async def train_model(background_tasks: BackgroundTasks, _: dict = Depends(verify_token)):
+    """Trigger LightGBM synthetic training as a background task."""
+    import subprocess as _sp
+
+    def _run_training():
+        try:
+            result = _sp.run(
+                ["python", "/app/train_lgbm.py"],
+                capture_output=True, text=True, timeout=300
+            )
+            logger.info(f"Training output: {result.stdout[-800:]}")
+            if result.returncode == 0:
+                lucy_engine.reload_models()
+                logger.info("Lucy Engine: model retrained and reloaded.")
+            else:
+                logger.error(f"Training failed: {result.stderr[-500:]}")
+        except Exception as e:
+            logger.error(f"Training task error: {e}")
+
+    background_tasks.add_task(_run_training)
+    return {"status": "training_started", "message": "LightGBM training initiated in background. Check logs for completion."}
+
+
 # ───────────── IOC / STIX Export ──────────────────────────────────────────────
 
 @app.get("/api/v1/export/{dump_id}")
