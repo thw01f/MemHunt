@@ -146,3 +146,8 @@ def is_writeable(path_str: str) -> bool:
     except Exception as e:
         logger.warning(f"Workspace path {path_str} is NOT writable: {e}")
         return False
+
+
+def get_carve_dir(dump_id: str) -> Path:
+    """Return the carved memory segment directory for a given dump_id."""
+    return workspace_path("dumps") / "carves" / dump_id
