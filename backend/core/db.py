@@ -31,7 +31,7 @@ class Neo4jConnection:
         query = """
         MERGE (dump:MemoryDump {id: $dump_id})
         MERGE (p:Process {pid: $pid, dump_id: $dump_id})
-          ON CREATE SET 
+          ON CREATE SET
             p.name = $name,
             p.sid = $sid,
             p.cmdline = $cmdline,
@@ -40,14 +40,16 @@ class Neo4jConnection:
             p.reasoning = $reasoning,
             p.floss_strings = $floss_strings,
             p.capa_hits = $capa_hits,
-            p.is_malicious = $is_malicious
+            p.is_malicious = $is_malicious,
+            p.rwx_segments = $rwx_segments
           ON MATCH SET
             p.score = $score,
             p.verdict = $verdict,
             p.reasoning = $reasoning,
-            p.is_malicious = $is_malicious
+            p.is_malicious = $is_malicious,
+            p.rwx_segments = $rwx_segments
         MERGE (dump)-[:CONTAINS]->(p)
-        
+
         WITH p
         WHERE $ppid IS NOT NULL AND $ppid > 0
         MERGE (parent:Process {pid: $ppid, dump_id: $dump_id})
@@ -64,7 +66,8 @@ class Neo4jConnection:
                     reasoning=meta.get("Reasoning", []),
                     floss_strings=meta.get("FLOSS", []),
                     capa_hits=meta.get("CAPA", []),
-                    is_malicious=meta.get("Malicious", False)
+                    is_malicious=meta.get("Malicious", False),
+                    rwx_segments=meta.get("RWX", 0),
                 )
         except Exception as e:
             logger.error(f"Error inserting process {pid}: {e}")

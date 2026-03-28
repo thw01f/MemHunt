@@ -191,7 +191,8 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             "Reasoning": verdict_data["reasoning"],
             "FLOSS": binary_insights.get(pid, {}).get("floss", []),
             "CAPA": binary_insights.get(pid, {}).get("capa", []),
-            "Malicious": verdict_data["verdict"] == "MALICIOUS"
+            "Malicious": verdict_data["verdict"] == "MALICIOUS",
+            "RWX": features["rwx_segments"],
         }
         neo4j_conn.insert_process(dump_id, pid, ppid, name, metadata)
 
