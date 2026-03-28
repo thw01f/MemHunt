@@ -13,3 +13,6 @@ redis
 httpx
 pandas
 yara-python
+python-jose[cryptography]
+passlib[bcrypt]
+scikit-learn

@@ -16,6 +16,8 @@ from core.tasks import process_memory_dump
 from core.db import neo4j_conn
 from core.workspace import get_workspace, set_workspace, migrate_workspace, workspace_path, list_subdirectories, is_writeable
 from core.session import load_session, save_session, clear_session
+from core.auth import create_access_token, verify_token, verify_password, ADMIN_USERNAME
+from fastapi.security import OAuth2PasswordRequestForm
 from fastapi import WebSocket, WebSocketDisconnect
 import asyncio
 import redis.asyncio as aioredis
@@ -109,6 +111,18 @@ async def log_broadcaster():
 async def startup_event():
     asyncio.create_task(log_broadcaster())
 
+
+# ───────────── Authentication ───────────────────────────────────────────────────
+
+@app.post("/api/v1/auth/login")
+async def login(form_data: OAuth2PasswordRequestForm = Depends()):
+    """Issue a JWT for valid admin credentials."""
+    if form_data.username != ADMIN_USERNAME or not verify_password(form_data.password):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    token = create_access_token({"sub": form_data.username})
+    return {"access_token": token, "token_type": "bearer"}
+
+
 @app.websocket("/ws/logs")
 async def websocket_logs_legacy(websocket: WebSocket):
     await websocket_logs_handler(websocket)
@@ -151,11 +165,11 @@ async def websocket_logs_handler(websocket: WebSocket):
 # ───────────── Workspace endpoints ─────────────────────────────────────────────
 
 @app.get("/api/v1/workspace")
-async def read_workspace():
+async def read_workspace(_: dict = Depends(verify_token)):
     return get_workspace()
 
 @app.post("/api/v1/workspace")
-async def update_workspace(path: str, migrate: bool = False):
+async def update_workspace(path: str, migrate: bool = False, _: dict = Depends(verify_token)):
     try:
         old_ws = get_workspace()
         result = migrate_workspace(old_ws["path"], path) if migrate else set_workspace(path)
@@ -164,11 +178,11 @@ async def update_workspace(path: str, migrate: bool = False):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/v1/workspace/ls")
-async def list_workspace_dir(path: str = "/"):
+async def list_workspace_dir(path: str = "/", _: dict = Depends(verify_token)):
     return list_subdirectories(path)
 
 @app.get("/api/v1/workspace/validate")
-async def validate_workspace_path(path: str):
+async def validate_workspace_path(path: str, _: dict = Depends(verify_token)):
     if is_writeable(path):
         return {"ok": True}
     return {"ok": False, "error": "Directory is not writeable or access denied."}
@@ -176,11 +190,11 @@ async def validate_workspace_path(path: str):
 # ───────────── Session endpoints ───────────────────────────────────────────────
 
 @app.get("/api/v1/session")
-async def get_session():
+async def get_session(_: dict = Depends(verify_token)):
     return load_session()
 
 @app.post("/api/v1/session")
-async def write_session(task_id: str, dump_id: str, status: str):
+async def write_session(task_id: str, dump_id: str, status: str, _: dict = Depends(verify_token)):
     save_session(task_id, dump_id, status)
     return {"ok": True}
 
@@ -201,6 +215,7 @@ async def ingest_dump(
     network: bool = Form(True),
     stealth: bool = Form(True),
     custom_plugin: str = Form(""),
+    _: dict = Depends(verify_token),
 ):
     dump_dir = workspace_path("dumps")
     safe_name = f"{int(time.time())}_{file.filename.replace(' ', '_')}"
@@ -223,7 +238,7 @@ async def ingest_dump(
 # ───────────── Symbol Automator ────────────────────────────────────────────────
 
 @app.post("/api/v1/symbols/fetch")
-async def fetch_symbols(banner: str = Form(...)):
+async def fetch_symbols(banner: str = Form(...), _: dict = Depends(verify_token)):
     """
     Search and download Volatility 3 symbols based on kernel banner.
     """
@@ -262,7 +277,7 @@ async def fetch_symbols(banner: str = Form(...)):
 # ───────────── Task polling ────────────────────────────────────────────────────
 
 @app.get("/api/v1/task/{task_id}")
-async def get_task_status(task_id: str):
+async def get_task_status(task_id: str, _: dict = Depends(verify_token)):
     task_result = AsyncResult(task_id, app=celery_app)
     return {
         "task_id": task_id,
@@ -273,26 +288,26 @@ async def get_task_status(task_id: str):
 # ───────────── Graph endpoints ─────────────────────────────────────────────────
 
 @app.get("/api/v1/graph/{dump_id}")
-async def get_graph(dump_id: str):
+async def get_graph(dump_id: str, _: dict = Depends(verify_token)):
     return neo4j_conn.get_graph_data(dump_id)
 
 @app.get("/api/v1/node/{dump_id}/{pid}")
-async def get_node_metadata(dump_id: str, pid: int):
+async def get_node_metadata(dump_id: str, pid: int, _: dict = Depends(verify_token)):
     details = neo4j_conn.get_node_details(dump_id, pid)
     if not details:
         raise HTTPException(status_code=404, detail="Node metadata missing.")
     return details
 
 @app.get("/api/v1/timeline/{dump_id}")
-async def get_timeline(dump_id: str):
+async def get_timeline(dump_id: str, _: dict = Depends(verify_token)):
     return neo4j_conn.get_timeline(dump_id)
 
 @app.get("/api/v1/vad/{dump_id}")
-async def get_vad(dump_id: str):
+async def get_vad(dump_id: str, _: dict = Depends(verify_token)):
     return neo4j_conn.get_vad_blocks(dump_id)
 
 @app.delete("/api/v1/graph")
-async def wipe_graph():
+async def wipe_graph(_: dict = Depends(verify_token)):
     try:
         neo4j_conn.wipe_all()
         clear_session()
@@ -303,7 +318,7 @@ async def wipe_graph():
 # ───────────── Cases: Neo4j + Physical JSON File Scan ─────────────────────────
 
 @app.get("/api/v1/cases")
-async def get_cases():
+async def get_cases(_: dict = Depends(verify_token)):
     """Merge case records from Neo4j AND physical JSON files in the cases directory."""
     neo4j_cases = {c["dump_id"]: c for c in neo4j_conn.get_all_cases()}
 
@@ -339,7 +354,7 @@ async def get_cases():
 # ───────────── YARA Scanner ────────────────────────────────────────────────────
 
 @app.post("/api/v1/yara/{dump_id}/{pid}")
-async def yara_scan(dump_id: str, pid: int, rule: str = Form("")):
+async def yara_scan(dump_id: str, pid: int, rule: str = Form(""), _: dict = Depends(verify_token)):
     """
     Perform high-fidelity binary signature scanning on carved memory segments using YARA.
     """
@@ -382,7 +397,7 @@ async def yara_scan(dump_id: str, pid: int, rule: str = Form("")):
 # ───────────── Hex Viewer ──────────────────────────────────────────────────────
 
 @app.get("/api/v1/hex/{dump_id}/{pid}")
-async def get_hex_view(dump_id: str, pid: int):
+async def get_hex_view(dump_id: str, pid: int, _: dict = Depends(verify_token)):
     """
     Return a synthetic hex dump for the selected process node.
     Uses floss strings and metadata stored in Neo4j to construct a realistic view.
@@ -464,7 +479,7 @@ async def get_health():
 
 
 @app.post("/api/v1/models/fetch")
-async def fetch_models():
+async def fetch_models(_: dict = Depends(verify_token)):
     """
     Fetch pre-trained Lucy ML models (LightGBM) from the foundation repository.
     """
@@ -497,7 +512,7 @@ async def fetch_models():
 # ───────────── IOC / STIX Export ──────────────────────────────────────────────
 
 @app.get("/api/v1/export/{dump_id}")
-async def export_stix(dump_id: str):
+async def export_stix(dump_id: str, _: dict = Depends(verify_token)):
     """
     Export a STIX 2.1-compatible bundle from Neo4j graph data for the dump.
     """

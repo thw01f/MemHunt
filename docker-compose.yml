@@ -15,6 +15,9 @@ services:
       - NEO4J_USER=neo4j
       - NEO4J_PASSWORD=memhunt_admin
       - REDIS_HOST=redis
+      - JWT_SECRET_KEY=replace_with_strong_random_secret
+      - ADMIN_USERNAME=admin
+      - ADMIN_PASSWORD=memhunt_admin
     depends_on:
       - neo4j
       - redis
@@ -32,6 +35,9 @@ services:
       - NEO4J_USER=neo4j
       - NEO4J_PASSWORD=memhunt_admin
       - REDIS_HOST=redis
+      - JWT_SECRET_KEY=replace_with_strong_random_secret
+      - ADMIN_USERNAME=admin
+      - ADMIN_PASSWORD=memhunt_admin
     depends_on:
       - backend
       - redis

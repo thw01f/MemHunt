@@ -30,6 +30,13 @@ export default function App() {
   const [logs, setLogs] = useState([]);
   const [wsConnected, setWsConnected] = useState(false);
   const [wsRetryCount, setWsRetryCount] = useState(0);
+
+  // JWT Auth state
+  const [token, setToken] = useState(() => localStorage.getItem('mh_token') || null);
+  const [loginUser, setLoginUser] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
   const terminalEndRef = useRef(null);
 
   // System Health State
@@ -52,6 +59,37 @@ export default function App() {
     width: window.innerWidth - 700, // Reasonable default for sidebars
     height: window.innerHeight - 200
   });
+
+  // Inject JWT into every axios request
+  useEffect(() => {
+    const id = axios.interceptors.request.use(cfg => {
+      if (token) cfg.headers['Authorization'] = `Bearer ${token}`;
+      return cfg;
+    });
+    return () => axios.interceptors.request.eject(id);
+  }, [token]);
+
+  const handleLogin = async () => {
+    setLoginLoading(true);
+    setLoginError('');
+    try {
+      const fd = new FormData();
+      fd.append('username', loginUser);
+      fd.append('password', loginPass);
+      const res = await axios.post(`${API_URL}/api/v1/auth/login`, fd);
+      localStorage.setItem('mh_token', res.data.access_token);
+      setToken(res.data.access_token);
+    } catch (e) {
+      setLoginError('Invalid credentials');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('mh_token');
+    setToken(null);
+  };
 
   const addLog = (msg) => setLogs(prev => [...prev, `> ${msg}`]);
 
@@ -649,6 +687,44 @@ export default function App() {
     }
   };
 
+  if (!token) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
+        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 2px, #00ff41 2px, #00ff41 4px)' }}></div>
+        <div className="animate-pulse mb-6 relative z-10">
+          <img src="/logo.png" alt="MemHunt Logo" className="w-20 h-20 mx-auto drop-shadow-[0_0_20px_rgba(239,68,68,0.9)]" />
+        </div>
+        <h1 className="text-4xl font-black tracking-[0.4em] mb-2 drop-shadow-[0_0_15px_rgba(0,255,65,0.7)] relative z-10">MEMHUNT</h1>
+        <p className="text-[10px] tracking-[0.3em] text-[#008f11] font-bold mb-8 relative z-10">SECURE ACCESS REQUIRED</p>
+        <div className="w-80 space-y-3 relative z-10">
+          <input
+            type="text"
+            placeholder="Username"
+            value={loginUser}
+            onChange={e => setLoginUser(e.target.value)}
+            className="w-full bg-black border border-[#008f11]/50 focus:border-[#00ff41] text-green-400 p-2 rounded outline-none font-mono text-sm placeholder:text-[#008f11]/50"
+          />
+          <input
+            type="password"
+            placeholder="Password"
+            value={loginPass}
+            onChange={e => setLoginPass(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && handleLogin()}
+            className="w-full bg-black border border-[#008f11]/50 focus:border-[#00ff41] text-green-400 p-2 rounded outline-none font-mono text-sm placeholder:text-[#008f11]/50"
+          />
+          {loginError && <p className="text-red-500 text-xs font-bold animate-pulse">{loginError}</p>}
+          <button
+            onClick={handleLogin}
+            disabled={loginLoading}
+            className="w-full bg-green-600/20 hover:bg-green-600 text-green-400 hover:text-white border border-green-500/50 p-2 rounded font-black uppercase tracking-widest text-xs transition-all disabled:opacity-50"
+          >
+            {loginLoading ? 'AUTHENTICATING...' : 'ACCESS SYSTEM'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (booting) {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-[#000000] text-[#00ff41] font-mono relative overflow-hidden">
@@ -689,11 +765,18 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 cursor-pointer hover:bg-[#30363d] py-1 px-2 rounded transition-colors">
-          <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border border-gray-500">
-            <User size={13} className="text-white" />
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 py-1 px-2 rounded">
+            <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-blue-600 to-purple-600 flex items-center justify-center border border-gray-500">
+              <User size={13} className="text-white" />
+            </div>
           </div>
-          <ChevronDown size={13} className="text-gray-400" />
+          <button
+            onClick={handleLogout}
+            className="text-[9px] text-gray-500 hover:text-red-400 font-bold uppercase tracking-widest border border-transparent hover:border-red-900/50 px-2 py-1 rounded transition-colors"
+          >
+            LOGOUT
+          </button>
         </div>
       </div>
 
