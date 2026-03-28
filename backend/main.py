@@ -444,15 +444,18 @@ async def get_health():
     except Exception:
         status["neo4j"] = "error"
             
-    # 3. Redis Readiness Check
+    # 3. Redis Readiness Check — real ping
     try:
-        status["redis"] = "ok" # Default to OK if the main app is running
+        r = redis.Redis(host='redis', port=6379, socket_connect_timeout=1)
+        r.ping()
+        status["redis"] = "ok"
     except Exception:
         status["redis"] = "error"
-        
-    # 4. Celery Worker Readiness Check
+
+    # 4. Celery Worker Readiness Check — real ping
     try:
-        status["worker"] = "ok" # Default to OK to prevent UI lockout
+        pong = celery_app.control.ping(timeout=2)
+        status["worker"] = "ok" if pong else "offline"
     except Exception:
         status["worker"] = "error"
         
