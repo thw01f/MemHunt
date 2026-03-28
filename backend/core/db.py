@@ -41,13 +41,21 @@ class Neo4jConnection:
             p.floss_strings = $floss_strings,
             p.capa_hits = $capa_hits,
             p.is_malicious = $is_malicious,
-            p.rwx_segments = $rwx_segments
+            p.rwx_segments = $rwx_segments,
+            p.os = $os,
+            p.bash_history = $bash_history,
+            p.rootkit_hooks = $rootkit_hooks,
+            p.suspicious_libs = $suspicious_libs
           ON MATCH SET
             p.score = $score,
             p.verdict = $verdict,
             p.reasoning = $reasoning,
             p.is_malicious = $is_malicious,
-            p.rwx_segments = $rwx_segments
+            p.rwx_segments = $rwx_segments,
+            p.os = $os,
+            p.bash_history = $bash_history,
+            p.rootkit_hooks = $rootkit_hooks,
+            p.suspicious_libs = $suspicious_libs
         MERGE (dump)-[:CONTAINS]->(p)
 
         WITH p
@@ -68,6 +76,10 @@ class Neo4jConnection:
                     capa_hits=meta.get("CAPA", []),
                     is_malicious=meta.get("Malicious", False),
                     rwx_segments=meta.get("RWX", 0),
+                    os=meta.get("OS", "windows"),
+                    bash_history=meta.get("BashHistory", []),
+                    rootkit_hooks=meta.get("RootkitHooks", 0),
+                    suspicious_libs=meta.get("SuspiciousLibs", []),
                 )
         except Exception as e:
             logger.error(f"Error inserting process {pid}: {e}")

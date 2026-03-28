@@ -2,13 +2,11 @@ import os
 import subprocess
 import json
 import logging
-import time
 from pathlib import Path
 from .celery_app import celery_app
 from .db import neo4j_conn
 from .ai_engine import lucy_engine
 from .workspace import workspace_path
-from .session import save_session
 
 import redis
 from datetime import datetime
@@ -16,60 +14,84 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 
-# Redis client for broadcasting logs to WebSockets
 redis_client = redis.Redis(host='redis', port=6379, db=0, decode_responses=True)
 
-# ── Plugin registry — full class names prevent ambiguity in Volatility 3 ──────
+# ── Confirmed plugin names from Volatility 3 source (v2.27+) ─────────────────
+# All names verified against installed vol3 — do NOT change without re-verifying
 PLUGIN_SETS = {
     "windows": {
-        "triage":  ["windows.pslist.PsList", "windows.pstree.PsTree", "windows.cmdline.CmdLine"],
-        "network": ["windows.netscan.NetScan"],
+        "triage": [
+            "windows.pslist.PsList",
+            "windows.pstree.PsTree",
+            "windows.cmdline.CmdLine",      # JSON cols: PID, Process, Args
+        ],
+        "network": [
+            "windows.netscan.NetScan",      # JSON cols: Proto, LocalAddr, LocalPort, ForeignAddr, ForeignPort, PID
+        ],
         "stealth": [
-            "windows.malfind.Malfind",
-            "windows.svcscan.SvcScan",
+            "windows.malware.malfind.Malfind",   # canonical (windows.malfind is deprecated shim)
+            "windows.svcscan.SvcScan",           # JSON cols: PID, Name, Display, Binary
             "windows.modules.Modules",
-            "windows.dlllist.DllList",
-            "windows.ssdt.SSDT",
+            "windows.dlllist.DllList",           # JSON cols: PID, Process, Base, Name, Path
+            "windows.ssdt.SSDT",                 # JSON cols: Index, Address, Module, Symbol
         ],
     },
     "linux": {
-        "triage":  ["linux.pslist.PsList", "linux.pstree.PsTree"],
-        "network": ["linux.netstat.NetStat"],
+        "triage": [
+            "linux.pslist.PsList",    # JSON cols: PID, TID, PPID, COMM, UID, GID
+            "linux.pstree.PsTree",    # JSON cols: PID, TID, PPID, COMM
+            "linux.psaux.PsAux",      # JSON cols: PID, PPID, COMM, ARGS  ← cmdline
+        ],
+        "network": [
+            # linux.netstat does NOT exist. Correct plugin is sockstat.
+            "linux.sockstat.Sockstat",   # JSON cols: PID, Proto, Source Addr, Source Port, Destination Addr, Destination Port
+        ],
         "stealth": [
-            "linux.malfind.Malfind",
-            "linux.lsmod.Lsmod",
-            "linux.check_syscall.Check_syscall",
-            "linux.proc_maps.ProcMaps",
+            "linux.malware.malfind.Malfind",         # canonical (linux.malfind is deprecated shim)
+            "linux.lsmod.Lsmod",                     # JSON cols: Offset, Module Name, Code Size, Taints
+            "linux.malware.check_syscall.Check_syscall",  # JSON cols: Index, Handler Address, Handler Symbol
+            "linux.malware.check_afinfo.Check_afinfo",    # JSON cols: Symbol Name, Member, Handler Address
+            "linux.malware.check_idt.Check_idt",          # JSON cols: Index, Address, Module, Symbol
+            "linux.proc.Maps",               # correct name (linux.proc_maps.ProcMaps does NOT exist)
+                                             # JSON cols: PID, Process, Start, End, Flags, File Path
+            "linux.bash.Bash",               # JSON cols: PID, Process, CommandTime, History
+            "linux.library_list.LibraryList",# JSON cols: Pid, Name, LoadAddress, Path  (note: "Pid" lowercase)
         ],
     },
     "mac": {
-        "triage":  ["mac.pslist.PsList", "mac.pstree.PsTree"],
-        "network": ["mac.netstat.NetStat"],
+        "triage": [
+            "mac.pslist.PsList",      # JSON cols: PID, PPID, NAME (uppercase NAME, not COMM)
+            "mac.pstree.PsTree",      # JSON cols: PID, PPID, COMM
+        ],
+        "network": [
+            # mac.netstat class is Netstat (lowercase 't') not NetStat
+            "mac.netstat.Netstat",   # JSON cols: Proto, Local IP, Local Port, Remote IP, Remote Port, State, Process
+        ],
         "stealth": [
             "mac.malfind.Malfind",
             "mac.lsmod.Lsmod",
-            "mac.check_syscall.Check_syscall",
+            "mac.check_syscall.Check_syscall",  # JSON cols: Table Address, Table Name, Index, Handler Address, Handler Symbol
         ],
     },
 }
 
-# Canonical pslist / pstree / malfind / netscan keys per OS
-PSLIST_KEY  = {"windows": "windows.pslist.PsList",  "linux": "linux.pslist.PsList",  "mac": "mac.pslist.PsList"}
-PSTREE_KEY  = {"windows": "windows.pstree.PsTree",  "linux": "linux.pstree.PsTree",  "mac": "mac.pstree.PsTree"}
-MALFIND_KEY = {"windows": "windows.malfind.Malfind","linux": "linux.malfind.Malfind", "mac": "mac.malfind.Malfind"}
-NETSCAN_KEY = {"windows": "windows.netscan.NetScan", "linux": "linux.netstat.NetStat","mac": "mac.netstat.NetStat"}
+# Canonical per-OS plugin keys for cross-referencing telemetry dict
+PSLIST_KEY  = {"windows": "windows.pslist.PsList",        "linux": "linux.pslist.PsList",              "mac": "mac.pslist.PsList"}
+PSTREE_KEY  = {"windows": "windows.pstree.PsTree",        "linux": "linux.pstree.PsTree",              "mac": "mac.pstree.PsTree"}
+MALFIND_KEY = {"windows": "windows.malware.malfind.Malfind","linux": "linux.malware.malfind.Malfind",  "mac": "mac.malfind.Malfind"}
+NETSCAN_KEY = {"windows": "windows.netscan.NetScan",      "linux": "linux.sockstat.Sockstat",          "mac": "mac.netstat.Netstat"}
 
 
 def broadcast_log(message: str, level: str = "INFO"):
-    """Publishes a log message to the Redis channel for WebSocket broadcasting."""
     log_data = {"timestamp": datetime.now().isoformat(), "level": level, "message": message}
     try:
         redis_client.publish("memhunt_logs", json.dumps(log_data))
     except Exception as e:
-        logger.error(f"Failed to broadcast log: {e}")
+        logger.error(f"broadcast_log failed: {e}")
 
 
-# ── Unified field extractors — normalise Windows / Linux / macOS column names ──
+# ── Unified field extractors — normalised across Windows / Linux / macOS ──────
+# Field names are case-sensitive and sourced from actual Volatility 3 plugin output
 
 def _pid(row):
     return row.get("PID") or row.get("Pid") or row.get("pid")
@@ -78,8 +100,9 @@ def _ppid(row):
     return row.get("PPID") or row.get("PPid") or row.get("ppid") or 0
 
 def _name(row):
+    # Windows: ImageFileName | Linux pslist/pstree: COMM | macOS pslist: NAME | macOS pstree: COMM
     return (row.get("ImageFileName") or row.get("COMM") or
-            row.get("comm") or row.get("name") or "Unknown")
+            row.get("NAME") or row.get("comm") or row.get("name") or "Unknown")
 
 def _threads(row):
     return row.get("Threads") or row.get("threads") or 0
@@ -88,49 +111,60 @@ def _handles(row):
     return row.get("Handles") or row.get("handles") or 0
 
 def _cmdline(row):
-    return row.get("CommandLine") or row.get("cmdline") or row.get("Args") or ""
-
-def _remote_addr(row):
-    return (row.get("ForeignAddr") or row.get("RemoteAddr") or
-            row.get("foreign_addr") or row.get("remote_addr") or "0.0.0.0")
-
-def _remote_port(row):
-    return (row.get("ForeignPort") or row.get("RemotePort") or
-            row.get("foreign_port") or row.get("remote_port") or 0)
+    # windows.cmdline.CmdLine: "Args" | linux.psaux.PsAux: "ARGS"
+    return (row.get("Args") or row.get("ARGS") or
+            row.get("CommandLine") or row.get("cmdline") or "")
 
 def _local_addr(row):
-    return row.get("LocalAddr") or row.get("local_addr") or "0.0.0.0"
+    # windows.netscan: LocalAddr | linux.sockstat: "Source Addr" | mac.netstat: "Local IP"
+    return (row.get("LocalAddr") or row.get("Source Addr") or
+            row.get("Local IP") or "0.0.0.0")
 
 def _local_port(row):
-    return row.get("LocalPort") or row.get("local_port") or 0
+    return (row.get("LocalPort") or row.get("Source Port") or
+            row.get("Local Port") or 0)
+
+def _remote_addr(row):
+    # windows.netscan: ForeignAddr | linux.sockstat: "Destination Addr" | mac.netstat: "Remote IP"
+    return (row.get("ForeignAddr") or row.get("Destination Addr") or
+            row.get("Remote IP") or row.get("RemoteAddr") or "0.0.0.0")
+
+def _remote_port(row):
+    return (row.get("ForeignPort") or row.get("Destination Port") or
+            row.get("Remote Port") or row.get("RemotePort") or 0)
 
 def _proto(row):
-    return row.get("Proto") or row.get("proto") or row.get("Protocol") or "TCP"
+    return row.get("Proto") or row.get("Protocol") or row.get("proto") or "TCP"
+
+def _flags(row):
+    # linux.proc.Maps uses "Flags" | mac.proc_maps uses "Protection"
+    return row.get("Flags") or row.get("Protection") or row.get("prot") or ""
 
 
 def _run_vol_plugin(dump_file_path: str, plugin: str) -> list:
-    """Run a Volatility 3 plugin and return parsed JSON rows. Never raises."""
-    broadcast_log(f"Executing Volatility 3: {plugin}")
+    """Run a single Volatility 3 plugin. Returns list of row dicts. Never raises."""
+    broadcast_log(f"Executing: {plugin}")
     try:
         cmd = ["vol", "-f", dump_file_path, "-s", "/app/symbols", "-r", "json", plugin]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if res.returncode != 0:
-            stderr_snippet = res.stderr[:300] if res.stderr else "(no stderr)"
-            if "symbol_table_name" in res.stderr or "layer_name" in res.stderr:
+            stderr = res.stderr or ""
+            if "symbol_table_name" in stderr or "layer_name" in stderr:
                 broadcast_log(
-                    f"[SYMBOLS MISSING] {plugin} needs ISF for this kernel. "
-                    "Place ISF JSON in ./symbols/ — see docs/symbols.md",
+                    f"[SYMBOLS MISSING] {plugin} requires an ISF for this kernel. "
+                    "Generate one: dwarf2json linux --elf /usr/lib/debug/boot/vmlinux-$(uname -r) "
+                    "> ./symbols/$(uname -r).json",
                     level="WARNING"
                 )
             else:
-                logger.error(f"Volatility failure [{plugin}]: {stderr_snippet}")
+                logger.error(f"Volatility failure [{plugin}]: {stderr[:400]}")
             return []
         json_start = res.stdout.find("[")
-        if json_start != -1:
-            rows = json.loads(res.stdout[json_start:])
-            broadcast_log(f"{plugin} → {len(rows)} rows")
-            return rows
-        return []
+        if json_start == -1:
+            return []
+        rows = json.loads(res.stdout[json_start:])
+        broadcast_log(f"{plugin} → {len(rows)} rows")
+        return rows
     except subprocess.TimeoutExpired:
         broadcast_log(f"[TIMEOUT] {plugin} exceeded 5 min — skipped", level="WARNING")
         return []
@@ -140,16 +174,16 @@ def _run_vol_plugin(dump_file_path: str, plugin: str) -> list:
 
 
 def _detect_os(dump_file_path: str) -> str:
-    """Four-pass OS fingerprint: extension → windows.info → mac check → banners fallback."""
+    """Four-pass OS fingerprint: extension → windows.info → Darwin banner → default."""
     broadcast_log("Probing memory image for OS fingerprint...")
 
-    # Pass 0: Extension heuristics
+    # Pass 0: .lime is always Linux (LiME kernel module format)
     ext = Path(dump_file_path).suffix.lower()
     if ext == ".lime":
         broadcast_log("OS fingerprint: LINUX (LiME format)")
         return "linux"
 
-    # Pass 1: Windows — check for NtMajorVersion in JSON output
+    # Pass 1: Windows — NtMajorVersion must appear in JSON output
     try:
         cmd = ["vol", "-f", dump_file_path, "-r", "json", "windows.info.Info"]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -157,58 +191,137 @@ def _detect_os(dump_file_path: str) -> str:
             broadcast_log("OS fingerprint: WINDOWS (windows.info.Info)")
             return "windows"
     except Exception as e:
-        logger.error(f"windows.info probe failed: {e}")
+        logger.error(f"windows.info probe: {e}")
 
-    # Pass 2: macOS — check for Mach-O magic or Darwin banner
+    # Pass 2: macOS/Linux via banners
     try:
         cmd = ["vol", "-f", dump_file_path, "-r", "json", "banners.Banners"]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         out = res.stdout.lower()
         if "darwin" in out or "xnu" in out:
-            broadcast_log("OS fingerprint: MACOS (Darwin/XNU banner)")
+            broadcast_log("OS fingerprint: MACOS (Darwin/XNU)")
             return "mac"
         if "linux" in out:
-            broadcast_log("OS fingerprint: LINUX (banners.Banners)")
+            broadcast_log("OS fingerprint: LINUX (banners)")
             return "linux"
     except Exception as e:
-        logger.error(f"banners.Banners probe failed: {e}")
+        logger.error(f"banners probe: {e}")
 
     broadcast_log("OS fingerprint: defaulting to WINDOWS")
     return "windows"
 
 
+def _run_capa(carve_file: Path) -> list:
+    """Run capa and return list of 'TID - technique' strings.
+    capa JSON key is 'attack' (not 'att&ck') and ATT&CK items have 'id' and 'technique' fields.
+    """
+    try:
+        # --json / -j are both valid; no --json flag bug here (--json is the long form of -j)
+        res = subprocess.run(
+            ["capa", "--json", str(carve_file)],
+            capture_output=True, text=True, timeout=120
+        )
+        if res.returncode != 0:
+            return []
+        data = json.loads(res.stdout)
+        hits = []
+        for rule in data.get("rules", {}).values():
+            # JSON key in capa output is "attack" (Python field name), NOT "att&ck"
+            for a in rule.get("meta", {}).get("attack", []):
+                tid       = a.get("id", "")          # e.g. "T1059.006"
+                technique = a.get("technique", "")    # e.g. "Command and Scripting Interpreter"
+                if tid:
+                    hits.append(f"{tid} - {technique}")
+        return hits
+    except Exception as e:
+        logger.error(f"capa failed: {e}")
+        return []
+
+
+def _run_floss(carve_file: Path) -> list:
+    """Run FLOSS and return list of interesting strings.
+    FLOSS flag is '--no static --' NOT '--no-static-strings' (which does not exist).
+    Use JSON output for structured parsing.
+    """
+    try:
+        # -j = JSON output; --no static = skip static strings; -- separates flags from file
+        res = subprocess.run(
+            ["floss", "-j", "--no", "static", "--", str(carve_file)],
+            capture_output=True, text=True, timeout=120
+        )
+        if res.returncode != 0:
+            return []
+        data = json.loads(res.stdout)
+        strings_sec = data.get("strings", {})
+        raw = (
+            strings_sec.get("stack_strings", []) +
+            strings_sec.get("decoded_strings", []) +
+            strings_sec.get("tight_strings", [])
+        )
+        results = []
+        for s in raw:
+            val = s.get("string", "") if isinstance(s, dict) else str(s)
+            if len(val) > 8:
+                results.append(val)
+        return results[:15]
+    except Exception as e:
+        logger.error(f"floss failed: {e}")
+        return []
+
+
 def _extract_rootkit_indicators(telemetry: dict, detected_os: str) -> dict:
-    """Extract rootkit/hook indicators from stealth plugin output."""
-    indicators = {"ssdt_hooks": 0, "syscall_hooks": 0, "hidden_modules": [], "suspicious_services": []}
+    """Aggregate rootkit/hook signals from stealth plugin output."""
+    indicators = {
+        "ssdt_hooks": 0,
+        "syscall_hooks": 0,
+        "idt_hooks": 0,
+        "afinfo_hooks": 0,
+        "hidden_modules": [],
+        "suspicious_services": [],
+    }
 
-    # Windows SSDT hooks
-    ssdt_rows = telemetry.get("windows.ssdt.SSDT", [])
-    hooked = [r for r in ssdt_rows if r.get("Module") and "win32k" not in str(r.get("Module", "")).lower()
-              and "ntoskrnl" not in str(r.get("Module", "")).lower()]
-    indicators["ssdt_hooks"] = len(hooked)
-    if hooked:
-        broadcast_log(f"ROOTKIT ALERT: {len(hooked)} anomalous SSDT entries detected", level="WARNING")
+    # Windows SSDT hooks — suspicious if module is not ntoskrnl or win32k
+    for r in telemetry.get("windows.ssdt.SSDT", []):
+        mod = str(r.get("Module", "")).lower()
+        if mod and "ntoskrnl" not in mod and "win32k" not in mod:
+            indicators["ssdt_hooks"] += 1
+    if indicators["ssdt_hooks"]:
+        broadcast_log(f"ROOTKIT: {indicators['ssdt_hooks']} anomalous SSDT entries", "WARNING")
 
-    # Linux syscall hooks
-    syscall_rows = telemetry.get("linux.check_syscall.Check_syscall", [])
-    hooked_sc = [r for r in syscall_rows if r.get("HandlerSymbol") == "UNKNOWN"]
-    indicators["syscall_hooks"] = len(hooked_sc)
-    if hooked_sc:
-        broadcast_log(f"ROOTKIT ALERT: {len(hooked_sc)} hooked syscall entries detected", level="WARNING")
+    # Linux syscall hooks — "Handler Symbol" (with space) is the correct field name
+    for r in telemetry.get("linux.malware.check_syscall.Check_syscall", []):
+        if r.get("Handler Symbol") == "UNKNOWN":
+            indicators["syscall_hooks"] += 1
+    if indicators["syscall_hooks"]:
+        broadcast_log(f"ROOTKIT: {indicators['syscall_hooks']} hooked Linux syscalls", "WARNING")
 
-    # macOS syscall hooks
-    mac_sc = telemetry.get("mac.check_syscall.Check_syscall", [])
-    hooked_mac = [r for r in mac_sc if r.get("HandlerSymbol") == "UNKNOWN"]
-    indicators["syscall_hooks"] += len(hooked_mac)
+    # Linux IDT hooks
+    for r in telemetry.get("linux.malware.check_idt.Check_idt", []):
+        sym = str(r.get("Symbol", "")).upper()
+        if sym == "UNKNOWN" or sym == "":
+            indicators["idt_hooks"] += 1
+    if indicators["idt_hooks"]:
+        broadcast_log(f"ROOTKIT: {indicators['idt_hooks']} IDT hook(s) detected", "WARNING")
 
-    # Suspicious Windows services (non-standard paths)
-    svc_rows = telemetry.get("windows.svcscan.SvcScan", [])
-    for svc in svc_rows:
+    # Linux network protocol hooks (afinfo)
+    for r in telemetry.get("linux.malware.check_afinfo.Check_afinfo", []):
+        if r.get("Handler Address"):
+            indicators["afinfo_hooks"] += 1
+    if indicators["afinfo_hooks"]:
+        broadcast_log(f"ROOTKIT: {indicators['afinfo_hooks']} af_info network hook(s)", "WARNING")
+
+    # macOS syscall hooks — field is "Handler Symbol" (confirmed same as Linux)
+    for r in telemetry.get("mac.check_syscall.Check_syscall", []):
+        if r.get("Handler Symbol") == "UNKNOWN":
+            indicators["syscall_hooks"] += 1
+
+    # Windows suspicious services — binaries outside system32/syswow64
+    for svc in telemetry.get("windows.svcscan.SvcScan", []):
         binary = str(svc.get("Binary", "")).lower()
-        if binary and not any(p in binary for p in ["system32", "syswow64", "windows\\", ""]):
-            indicators["suspicious_services"].append(svc.get("Name", "unknown"))
+        if binary and not any(p in binary for p in ["system32", "syswow64", "\\windows\\"]):
+            indicators["suspicious_services"].append(svc.get("Name", "?"))
     if indicators["suspicious_services"]:
-        broadcast_log(f"SUSPICIOUS SERVICES: {', '.join(indicators['suspicious_services'][:5])}", level="WARNING")
+        broadcast_log(f"SUSPICIOUS SERVICES: {', '.join(indicators['suspicious_services'][:5])}", "WARNING")
 
     return indicators
 
@@ -217,20 +330,20 @@ def _extract_rootkit_indicators(telemetry: dict, detected_os: str) -> dict:
 def process_memory_dump(self, dump_path: str, settings: dict = None):
     """Unified forensic pipeline — Windows / Linux / macOS."""
     dump_path = str(dump_path)
-    dump_id = os.path.basename(dump_path)
-    broadcast_log(f"Forensic Extraction Started: {dump_id}")
+    dump_id   = os.path.basename(dump_path)
+    broadcast_log(f"=== Forensic Extraction Started: {dump_id} ===")
 
-    settings = settings or {"triage": True, "network": True, "stealth": True}
+    settings  = settings or {"triage": True, "network": True, "stealth": True}
     carve_dir = workspace_path("dumps") / "carves" / dump_id
     carve_dir.mkdir(parents=True, exist_ok=True)
 
     # ── Phase 1: OS Recognition ───────────────────────────────────────────────
     detected_os = _detect_os(dump_path)
-    broadcast_log(f"Target Identity: {detected_os.upper()} platform confirmed.")
-    os_plugins = PLUGIN_SETS.get(detected_os, PLUGIN_SETS["windows"])
+    broadcast_log(f"Platform confirmed: {detected_os.upper()}")
+    os_plugins  = PLUGIN_SETS.get(detected_os, PLUGIN_SETS["windows"])
 
-    # ── Phase 2: Topology Extraction ─────────────────────────────────────────
-    self.update_state(state='PROGRESS', meta={'step': 'Running Volatility', 'progress': 10})
+    # ── Phase 2: Volatility Plugin Execution ─────────────────────────────────
+    self.update_state(state='PROGRESS', meta={'step': 'Volatility extraction', 'progress': 10})
     plugins = []
     if settings.get("triage"):
         plugins.extend(os_plugins["triage"])
@@ -242,59 +355,83 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         plugins.append(settings["custom_plugin"])
         broadcast_log(f"Custom plugin queued: {settings['custom_plugin']}")
 
-    telemetry = {}
+    telemetry: dict = {}
     for i, plugin in enumerate(plugins):
-        progress = 10 + int(i * 40 / max(len(plugins), 1))
-        self.update_state(state='PROGRESS', meta={'step': f'Analyzing {plugin}', 'progress': progress})
+        self.update_state(
+            state='PROGRESS',
+            meta={'step': f'Running {plugin}', 'progress': 10 + int(i * 40 / max(len(plugins), 1))}
+        )
         telemetry[plugin] = _run_vol_plugin(dump_path, plugin)
 
-    # ── Phase 2b: Rootkit / Hook Analysis ────────────────────────────────────
+    # ── Phase 2b: Rootkit Analysis ────────────────────────────────────────────
     rootkit = _extract_rootkit_indicators(telemetry, detected_os)
 
-    # Build parent map from pstree, fallback to pslist PPID
-    parent_map = {}
+    # Build parent map from pstree (more accurate than pslist PPID)
+    parent_map: dict = {}
     for row in telemetry.get(PSTREE_KEY[detected_os], []):
         pid = _pid(row)
         ppid = _ppid(row)
         if pid and ppid:
             parent_map[pid] = ppid
 
+    # Build cmdline map: pid → args string
+    # Windows: windows.cmdline.CmdLine (Args col) | Linux: linux.psaux.PsAux (ARGS col)
+    cmdline_map: dict = {}
+    for row in telemetry.get("windows.cmdline.CmdLine", []) + telemetry.get("linux.psaux.PsAux", []):
+        p = _pid(row)
+        if p and p not in cmdline_map:
+            cmdline_map[p] = _cmdline(row)
+
+    # Build bash history map: pid → list of commands (Linux only)
+    bash_map: dict = {}
+    for row in telemetry.get("linux.bash.Bash", []):
+        p = _pid(row)
+        if p:
+            bash_map.setdefault(p, []).append(row.get("History", row.get("history", "")))
+
+    # Build library/DLL map: pid → list of paths
+    # Windows: windows.dlllist.DllList (Path col) | Linux: linux.library_list.LibraryList (Pid + Path cols)
+    dll_map: dict = {}
+    for row in telemetry.get("windows.dlllist.DllList", []):
+        p = _pid(row)
+        if p:
+            dll_map.setdefault(p, []).append(row.get("Path") or row.get("Base") or "")
+    for row in telemetry.get("linux.library_list.LibraryList", []):
+        # linux.library_list uses "Pid" (capital P, lowercase id) not "PID"
+        p = row.get("Pid") or row.get("PID")
+        if p:
+            dll_map.setdefault(p, []).append(row.get("Path") or "")
+
     # ── Phase 3: Binary Carving ───────────────────────────────────────────────
-    self.update_state(state='PROGRESS', meta={'step': 'Carving Segments', 'progress': 50})
+    self.update_state(state='PROGRESS', meta={'step': 'Carving memory segments', 'progress': 50})
     mkey = MALFIND_KEY[detected_os]
     if telemetry.get(mkey):
-        broadcast_log(f"Carving {len(telemetry[mkey])} injected memory segments...")
-        cmd = ["vol", "-f", dump_path, "-s", "/app/symbols",
-               "-o", str(carve_dir), "-r", "json", mkey, "--dump"]
+        broadcast_log(f"Carving {len(telemetry[mkey])} injected segments...")
         try:
+            cmd = ["vol", "-f", dump_path, "-s", "/app/symbols",
+                   "-o", str(carve_dir), "-r", "json", mkey, "--dump"]
             subprocess.run(cmd, capture_output=True, timeout=180)
         except Exception as e:
             logger.error(f"Carving failed: {e}")
 
     # ── Phase 4: Scoring & Adaptive Enrichment ────────────────────────────────
-    self.update_state(state='PROGRESS', meta={'step': 'Enriching Suspicious Nodes', 'progress': 60})
+    self.update_state(state='PROGRESS', meta={'step': 'AI scoring + enrichment', 'progress': 60})
 
-    pslist_rows   = telemetry.get(PSLIST_KEY[detected_os], [])
-    nkey          = NETSCAN_KEY[detected_os]
-    malfind_pids  = {_pid(p) for p in telemetry.get(mkey, []) if _pid(p)}
-    network_pids  = {_pid(p) for p in telemetry.get(nkey, []) if _pid(p)}
-    carved_files  = list(carve_dir.glob("*.dmp"))
-    binary_insights = {}
-    process_scores  = []
+    pslist_rows = telemetry.get(PSLIST_KEY[detected_os], [])
+    nkey        = NETSCAN_KEY[detected_os]
 
-    # DLL map: pid → list of dll paths (Windows only)
-    dll_map: dict = {}
-    for row in telemetry.get("windows.dlllist.DllList", []):
-        p = _pid(row)
-        if p:
-            dll_map.setdefault(p, []).append(row.get("FullDllPath") or row.get("Base") or "")
+    malfind_pids = {_pid(p) for p in telemetry.get(mkey, []) if _pid(p)}
+    network_pids = {_pid(p) for p in telemetry.get(nkey, []) if _pid(p)}
+    carved_files = list(carve_dir.glob("*.dmp"))
+    binary_insights: dict = {}
+    process_scores: list  = []
 
-    # cmdline map: pid → cmdline string
-    cmdline_map: dict = {}
-    for row in telemetry.get("windows.cmdline.CmdLine", []):
-        p = _pid(row)
-        if p:
-            cmdline_map[p] = _cmdline(row)
+    # Suspicious parent processes (common abuse vectors)
+    SUSPICIOUS_PARENTS = {
+        "cmd.exe", "powershell.exe", "wscript.exe", "cscript.exe",
+        "mshta.exe", "regsvr32.exe", "rundll32.exe",
+        "bash", "sh", "python3", "python", "perl", "ruby",
+    }
 
     for proc in pslist_rows:
         pid = _pid(proc)
@@ -306,98 +443,75 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
         parent_proc = next((p for p in pslist_rows if _pid(p) == ppid), {})
         parent_name = _name(parent_proc)
 
-        # Proc maps RWX count for Linux (supplement malfind)
-        proc_map_rwx = 0
-        if detected_os in ("linux", "mac"):
-            proc_map_rwx = len([
-                r for r in telemetry.get("linux.proc_maps.ProcMaps", [])
-                if _pid(r) == pid and "rwx" in str(r.get("Perms", r.get("prot", ""))).lower()
-            ])
+        # RWX count from malfind + proc.Maps (Linux/mac)
+        rwx_malfind = len([p for p in telemetry.get(mkey, []) if _pid(p) == pid])
+        rwx_maps = len([
+            r for r in telemetry.get("linux.proc.Maps", [])
+            if _pid(r) == pid and "rwx" in _flags(r).lower()
+        ])
+        rwx_count = rwx_malfind + rwx_maps
 
-        rwx_count = len([p for p in telemetry.get(mkey, []) if _pid(p) == pid]) + proc_map_rwx
-        suspicious_dlls = [d for d in dll_map.get(pid, [])
-                           if d and not any(p in d.lower() for p in ["system32", "syswow64", "windows\\"])]
+        # Suspicious library paths (non-system paths)
+        if detected_os == "windows":
+            suspicious_libs = [d for d in dll_map.get(pid, [])
+                               if d and not any(p in d.lower() for p in ["system32", "syswow64", "\\windows\\"])]
+        else:
+            suspicious_libs = [d for d in dll_map.get(pid, [])
+                               if d and not any(p in d for p in ["/lib/", "/usr/lib/", "/usr/local/lib/"])]
 
         features = {
-            "name": name,
-            "parent_name": parent_name,
-            "threads": _threads(proc),
-            "handles": _handles(proc),
-            "rwx_segments": rwx_count,
-            "has_network": pid in network_pids,
-            "has_injection": pid in malfind_pids or any(str(pid) in f.name for f in carved_files),
-            "capa_count": len(suspicious_dlls),  # initial proxy; updated after capa
-            "parent_suspicious": parent_name in (
-                "cmd.exe", "powershell.exe", "wscript.exe", "cscript.exe",
-                "mshta.exe", "regsvr32.exe", "rundll32.exe", "bash", "sh", "python3"
-            ),
+            "name":             name,
+            "parent_name":      parent_name,
+            "threads":          _threads(proc),
+            "handles":          _handles(proc),
+            "rwx_segments":     rwx_count,
+            "has_network":      pid in network_pids,
+            "has_injection":    (pid in malfind_pids or
+                                 any(str(pid) in f.name for f in carved_files) or
+                                 bool(rootkit["ssdt_hooks"] or rootkit["syscall_hooks"])),
+            "capa_count":       len(suspicious_libs),
+            "parent_suspicious": parent_name.lower() in SUSPICIOUS_PARENTS,
         }
-
-        # Boost score for rootkit indicators on this PID
-        if rootkit["ssdt_hooks"] > 0 or rootkit["syscall_hooks"] > 0:
-            features["has_injection"] = True
 
         verdict_data = lucy_engine.score_process(features)
 
-        # Adaptive deep-dive for suspicious processes
+        # Adaptive deep-dive on suspicious processes
         if verdict_data["score"] > 0.4 or features["has_injection"]:
             carve_file = next((f for f in carved_files if str(pid) in f.name), None)
             if carve_file:
-                broadcast_log(f"Deep Analysis: {name} (PID {pid}) — running capa + floss...")
-                insights = {"capa": [], "floss": []}
-                try:
-                    cres = subprocess.run(
-                        ["capa", "--json", str(carve_file)],
-                        capture_output=True, text=True, timeout=120
-                    )
-                    if cres.returncode == 0:
-                        data = json.loads(cres.stdout)
-                        for rule in data.get("rules", {}).values():
-                            attck = rule.get("meta", {}).get("att&ck", [])
-                            if attck:
-                                insights["capa"].extend(
-                                    [f"{a['id']} - {a['capability']}" for a in attck]
-                                )
-                except Exception as e:
-                    logger.error(f"capa failed for PID {pid}: {e}")
-                try:
-                    fres = subprocess.run(
-                        ["floss", str(carve_file), "--no-static-strings"],
-                        capture_output=True, text=True, timeout=120
-                    )
-                    if fres.returncode == 0:
-                        insights["floss"] = [
-                            l.strip() for l in fres.stdout.split("\n")
-                            if len(l.strip()) > 8
-                        ][:15]
-                except Exception as e:
-                    logger.error(f"floss failed for PID {pid}: {e}")
-
+                broadcast_log(f"Deep analysis: {name} (PID {pid})")
+                insights = {
+                    "capa":  _run_capa(carve_file),
+                    "floss": _run_floss(carve_file),
+                }
                 features["capa_count"] = len(insights["capa"])
                 verdict_data = lucy_engine.score_process(features)
                 binary_insights[pid] = insights
 
         process_scores.append(verdict_data["score"])
 
-        # ── Phase 5: Neo4j Sync ───────────────────────────────────────────────
-        broadcast_log(f"Syncing PID {pid} ({name}) → Neo4j")
+        # ── Neo4j Sync ────────────────────────────────────────────────────────
+        broadcast_log(f"Syncing PID {pid} ({name}) → Neo4j | verdict={verdict_data['verdict']}")
         metadata = {
-            "SID":         str(proc.get("SessionId", proc.get("session_id", "0"))),
-            "CommandLine": cmdline_map.get(pid, _cmdline(proc)),
-            "Score":       verdict_data["score"],
-            "Verdict":     verdict_data["verdict"],
-            "Reasoning":   verdict_data["reasoning"],
-            "FLOSS":       binary_insights.get(pid, {}).get("floss", []),
-            "CAPA":        binary_insights.get(pid, {}).get("capa", []),
-            "Malicious":   verdict_data["verdict"] == "MALICIOUS",
-            "RWX":         rwx_count,
-            "OS":          detected_os,
-            "SuspiciousDLLs": suspicious_dlls[:5],
-            "RootkitHooks": rootkit["ssdt_hooks"] + rootkit["syscall_hooks"],
+            "SID":             str(proc.get("SessionId", proc.get("UID", proc.get("uid", "0")))),
+            "CommandLine":     cmdline_map.get(pid, _cmdline(proc)),
+            "BashHistory":     bash_map.get(pid, []),
+            "Score":           verdict_data["score"],
+            "Verdict":         verdict_data["verdict"],
+            "Reasoning":       verdict_data["reasoning"],
+            "FLOSS":           binary_insights.get(pid, {}).get("floss", []),
+            "CAPA":            binary_insights.get(pid, {}).get("capa", []),
+            "Malicious":       verdict_data["verdict"] == "MALICIOUS",
+            "RWX":             rwx_count,
+            "OS":              detected_os,
+            "SuspiciousLibs":  suspicious_libs[:5],
+            "RootkitHooks":    (rootkit["ssdt_hooks"] + rootkit["syscall_hooks"] +
+                                rootkit["idt_hooks"] + rootkit["afinfo_hooks"]),
+            "SuspiciousServices": rootkit["suspicious_services"][:5],
         }
         neo4j_conn.insert_process(dump_id, pid, ppid, name, metadata)
 
-    # ── Sync Network Connections ──────────────────────────────────────────────
+    # ── Network Connection Sync ───────────────────────────────────────────────
     for conn in telemetry.get(nkey, []):
         pid = _pid(conn)
         if not pid:
@@ -413,16 +527,21 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             logger.error(f"Neo4j network insert failed: {e}")
 
     # ── Final Verdict ─────────────────────────────────────────────────────────
-    max_score    = max(process_scores) if process_scores else 0.0
-    risk_pct     = round(max_score * 100, 1)
+    max_score     = max(process_scores) if process_scores else 0.0
+    risk_pct      = round(max_score * 100, 1)
     verdict_label = "MALICIOUS" if max_score > 0.75 else "SUSPICIOUS" if max_score > 0.4 else "CLEAN"
 
-    broadcast_log(f"Analysis complete: {len(process_scores)} processes | "
-                  f"Verdict: {verdict_label} ({risk_pct}%)")
-    if rootkit["ssdt_hooks"] or rootkit["syscall_hooks"]:
+    broadcast_log(f"=== Analysis complete: {len(process_scores)} processes | "
+                  f"{detected_os.upper()} | Verdict: {verdict_label} ({risk_pct}%) ===")
+
+    total_hooks = (rootkit["ssdt_hooks"] + rootkit["syscall_hooks"] +
+                   rootkit["idt_hooks"] + rootkit["afinfo_hooks"])
+    if total_hooks:
         broadcast_log(
-            f"ROOTKIT INDICATORS: {rootkit['ssdt_hooks']} SSDT hooks, "
-            f"{rootkit['syscall_hooks']} syscall hooks", level="WARNING"
+            f"ROOTKIT INDICATORS FOUND: "
+            f"SSDT={rootkit['ssdt_hooks']} | Syscall={rootkit['syscall_hooks']} | "
+            f"IDT={rootkit['idt_hooks']} | AfInfo={rootkit['afinfo_hooks']}",
+            level="WARNING"
         )
 
     self.update_state(state='SUCCESS', meta={'progress': 100})
