@@ -127,7 +127,8 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     
     binary_insights = {}
     carved_files = list(carve_dir.glob("*.dmp"))
-    
+    process_scores = []
+
     for proc in telemetry.get(pslist_key, []):
         pid = proc.get("PID")
         if not pid: continue
@@ -160,7 +161,7 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
                 broadcast_log(f"Deep Analysis: Refining verdict for {name} (PID: {pid})...")
                 insights = {"capa": [], "floss": []}
                 # Capa analysis
-                cres = subprocess.run(["capa", "-j", str(carve_file)], capture_output=True, text=True, timeout=120)
+                cres = subprocess.run(["capa", "--json", str(carve_file)], capture_output=True, text=True, timeout=120)
                 if cres.returncode == 0:
                     try:
                         data = json.loads(cres.stdout)
@@ -177,6 +178,8 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
                 features["capa_count"] = len(insights["capa"])
                 verdict_data = lucy_engine.score_process(features)
                 binary_insights[pid] = insights
+
+        process_scores.append(verdict_data["score"])
 
         # ── Phase 5: Neo4j Sync ─────────────────────────────────────────
         broadcast_log(f"Syncing analysis for PID {pid} to project: {dump_id}")
@@ -204,6 +207,15 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
             conn.get("Proto", "TCP")
         )
 
+    max_score = max(process_scores) if process_scores else 0.0
+    risk_pct = round(max_score * 100, 1)
+    verdict_label = "MALICIOUS" if max_score > 0.75 else "SUSPICIOUS" if max_score > 0.4 else "CLEAN"
+
     broadcast_log(f"Cyber-Deck Enrichment Complete for {dump_id}")
     self.update_state(state='SUCCESS', meta={'progress': 100})
-    return {"status": "SUCCESS", "dump_id": dump_id}
+    return {
+        "status": "SUCCESS",
+        "dump_id": dump_id,
+        "detected_os": detected_os,
+        "ai_verdict": {"risk_score": risk_pct, "classification": verdict_label},
+    }
