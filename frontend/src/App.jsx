@@ -53,6 +53,9 @@ export default function App() {
   const [symbolStatus, setSymbolStatus] = useState("");
   const [modelLoading, setModelLoading] = useState(false);
   const [modelStatus, setModelStatus] = useState("");
+  const [stixImporting, setStixImporting] = useState(false);
+  const [trainLoading, setTrainLoading] = useState(false);
+  const [trainStatus, setTrainStatus] = useState('');
 
   const graphContainerRef = useRef(null); // Dynamic graph sizing
   const [graphDimensions, setGraphDimensions] = useState({
@@ -642,6 +645,42 @@ export default function App() {
     } catch (e) { addLog(`ERROR: STIX export failed — ${e.message}`); }
   };
 
+  const handleStixImport = async (e) => {
+    const importFile = e.target.files?.[0];
+    if (!importFile) return;
+    setStixImporting(true);
+    addLog(`Importing STIX bundle: ${importFile.name}...`);
+    try {
+      const fd = new FormData();
+      fd.append('file', importFile);
+      const res = await axios.post(`${API_URL}/api/v1/import/stix`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      addLog(`STIX import complete: ${res.data.nodes_created} nodes created (dump: ${res.data.dump_id})`);
+    } catch (err) {
+      addLog(`ERROR: STIX import failed — ${err.message}`);
+    } finally {
+      setStixImporting(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleModelTrain = async () => {
+    if (trainLoading) return;
+    setTrainLoading(true);
+    setTrainStatus("Training...");
+    try {
+      await axios.post(`${API_URL}/api/v1/models/train`);
+      setTrainStatus("Training Started");
+      addLog(`Lucy AI: Synthetic training initiated. Model will reload on completion.`);
+    } catch (err) {
+      setTrainStatus("Failed");
+      addLog(`ERROR: Training request failed — ${err.message}`);
+    } finally {
+      setTimeout(() => { setTrainLoading(false); setTrainStatus(''); }, 5000);
+    }
+  };
+
   const handleSymbolFetch = async () => {
     if (osDetails.includes("AWAITING")) return;
     setSymbolLoading(true);
@@ -1027,6 +1066,15 @@ export default function App() {
               {modelLoading ? (modelStatus || "Syncing...") : "Synchronize Lucy ML Weights"}
             </button>
 
+            <button
+              onClick={handleModelTrain}
+              disabled={trainLoading}
+              className={`w-full mb-6 p-2 rounded flex items-center justify-center gap-2 transition-all text-[9.5px] font-black uppercase tracking-[0.1em] border shadow-lg ${trainLoading ? 'bg-orange-900/20 text-orange-400 border-orange-500/50' : 'bg-orange-600/10 text-orange-500 border-orange-600/30 hover:bg-orange-600 hover:text-white'}`}
+            >
+              {trainLoading ? <img src="/logo.png" className="w-4 h-4 animate-forensic-spin" alt="Loading" /> : <Cpu size={14} />}
+              {trainLoading ? (trainStatus || "Training...") : "Train Local Model"}
+            </button>
+
             <h2 className="text-xs font-bold text-gray-500 mb-3 uppercase tracking-wider">Hunt Profiles (Volatility 3)</h2>
 
             {/* Group 1 */}
@@ -1095,6 +1143,10 @@ export default function App() {
             <button onClick={handleStixDownload} className="w-full mt-2 bg-[#000000] text-gray-500 border border-[#30363d] hover:bg-[#30363d] hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest">
               DOWNLOAD IOC STIX/JSON
             </button>
+            <label className={`w-full mt-2 cursor-pointer bg-[#000000] text-gray-500 border border-[#30363d] hover:bg-[#30363d] hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest ${stixImporting ? 'opacity-50 cursor-not-allowed' : ''}`}>
+              {stixImporting ? 'IMPORTING...' : 'IMPORT STIX BUNDLE'}
+              <input type="file" accept=".json" className="hidden" onChange={handleStixImport} disabled={stixImporting} />
+            </label>
           </div>
         </div>
 

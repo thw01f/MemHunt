@@ -581,3 +581,71 @@ async def export_stix(dump_id: str, _: dict = Depends(verify_token)):
             "Content-Type": "application/json",
         },
     )
+
+
+# ───────────── IOC / STIX Import ───────────────────────────────────────────────
+
+@app.post("/api/v1/import/stix")
+async def import_stix(file: UploadFile = File(...), _: dict = Depends(verify_token)):
+    """
+    Parse a STIX 2.1 bundle and write synthetic Process + RemoteIP nodes to Neo4j.
+    Supports indicator objects with process:name and network-traffic dst_ref patterns.
+    """
+    import re as _re
+    try:
+        raw = await file.read()
+        bundle = json.loads(raw)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}")
+
+    if bundle.get("type") != "bundle":
+        raise HTTPException(status_code=400, detail="Not a STIX 2.1 bundle.")
+
+    objects = bundle.get("objects", [])
+    dump_id = f"stix_import_{int(time.time())}"
+    nodes_created = 0
+
+    for obj in objects:
+        pattern = obj.get("pattern", "")
+        if not pattern:
+            continue
+
+        # Extract process names: [process:name = 'foo.exe']
+        proc_matches = _re.findall(r"\[process:name\s*=\s*'([^']+)'\]", pattern)
+        for proc_name in proc_matches:
+            try:
+                neo4j_conn.insert_process(
+                    dump_id,
+                    abs(hash(proc_name)) % 99999,
+                    0,
+                    proc_name,
+                    {
+                        "SID": "stix_import",
+                        "CommandLine": "",
+                        "Score": 0.8,
+                        "Verdict": "SUSPICIOUS",
+                        "Reasoning": ["STIX import indicator"],
+                        "FLOSS": [],
+                        "CAPA": [],
+                        "Malicious": True,
+                        "RWX": 0,
+                    }
+                )
+                nodes_created += 1
+            except Exception as e:
+                logger.error(f"STIX process insert error: {e}")
+
+        # Extract remote IPs: [network-traffic:dst_ref.value = '1.2.3.4']
+        ip_matches = _re.findall(r"dst_ref\.value\s*=\s*'([^']+)'", pattern)
+        for ip_addr in ip_matches:
+            try:
+                neo4j_conn.insert_network_connection(
+                    dump_id, abs(hash(ip_addr)) % 99999,
+                    "0.0.0.0", 0, ip_addr, 0, "TCP"
+                )
+                nodes_created += 1
+            except Exception as e:
+                logger.error(f"STIX IP insert error: {e}")
+
+    logger.info(f"STIX import complete: {nodes_created} nodes created for {dump_id}")
+    return {"status": "ok", "dump_id": dump_id, "nodes_created": nodes_created}
