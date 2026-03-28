@@ -199,6 +199,8 @@ export default function App() {
     let nodes = graphData.nodes;
     let links = graphData.links;
 
+    // Blast radius: compute which nodes/links to hide — but keep ALL in d3 so positions are never lost
+    let blastHiddenIds = new Set();
     if (graphMode !== 'all') {
       const maliciousNodeIds = new Set(graphData.nodes.filter(n => n.group === 3).map(n => n.id));
       const neighborIds = new Set();
@@ -209,15 +211,10 @@ export default function App() {
         if (maliciousNodeIds.has(tid)) neighborIds.add(sid);
       });
       const visibleIds = new Set([...maliciousNodeIds, ...neighborIds]);
-      nodes = graphData.nodes.filter(n => visibleIds.has(n.id));
-      links = graphData.links.filter(l => {
-        const sid = typeof l.source === 'object' ? l.source.id : l.source;
-        const tid = typeof l.target === 'object' ? l.target.id : l.target;
-        return visibleIds.has(sid) && visibleIds.has(tid);
-      });
+      graphData.nodes.forEach(n => { if (!visibleIds.has(n.id)) blastHiddenIds.add(n.id); });
     }
 
-    // Role Differentiation Logic
+    // Role Differentiation Logic — use all links for accurate role assignment
     const spawnedIn = new Set();
     const spawnedOut = new Set();
     links.forEach(l => {
@@ -237,19 +234,30 @@ export default function App() {
       else if (!isParent && hasParent) role = 'LEAF';
       else if (n.type === 'Process') role = 'STANDALONE';
 
-      // Inject cached positions so nodes don't scatter on filter/mode changes
       const cached = nodePositionCache.current[n.id];
-      return { ...n, forensicRole: role, ...(cached ? { x: cached.x, y: cached.y } : {}) };
+      return {
+        ...n,
+        forensicRole: role,
+        _blastHidden: blastHiddenIds.has(n.id),
+        ...(cached ? { x: cached.x, y: cached.y } : {}),
+      };
     });
 
     // Search filter — highlight matching nodes, dim others
     let finalNodes = enrichedNodes;
-    let finalLinks = links;
+    let finalLinks = links.map(l => ({
+      ...l,
+      _blastHidden: (() => {
+        const sid = typeof l.source === 'object' ? l.source.id : l.source;
+        const tid = typeof l.target === 'object' ? l.target.id : l.target;
+        return blastHiddenIds.has(sid) || blastHiddenIds.has(tid);
+      })(),
+    }));
     if (graphSearch.trim()) {
       const q = graphSearch.trim().toLowerCase();
       const matchIds = new Set(enrichedNodes.filter(n => (n.name || '').toLowerCase().includes(q) || String(n.pid || '').includes(q)).map(n => n.id));
       finalNodes = enrichedNodes.map(n => ({ ...n, _dimmed: !matchIds.has(n.id) }));
-      finalLinks = links.map(l => {
+      finalLinks = finalLinks.map(l => {
         const sid = typeof l.source === 'object' ? l.source.id : l.source;
         const tid = typeof l.target === 'object' ? l.target.id : l.target;
         return { ...l, _dimmed: !matchIds.has(sid) && !matchIds.has(tid) };
@@ -1387,7 +1395,7 @@ export default function App() {
               )}
               {graphData.nodes.length > 0 && (
                 <span className="text-[10px] text-gray-600 font-mono hidden xl:block">
-                  {filteredGraphData.nodes.length}/{graphData.nodes.length} nodes
+                  {filteredGraphData.nodes.filter(n => !n._blastHidden).length}/{graphData.nodes.length} nodes
                 </span>
               )}
               {hiddenProcs.length > 0 && (
@@ -1411,8 +1419,8 @@ export default function App() {
               <div className="flex-1 overflow-y-auto p-4 bg-black custom-scrollbar h-full">
                 <div className="font-mono text-[10px] space-y-0.5">
                   {(() => {
-                    const nodes = filteredGraphData.nodes.filter(n => n.type === 'Process');
-                    const links = filteredGraphData.links.filter(l => l.label === 'spawned');
+                    const nodes = filteredGraphData.nodes.filter(n => n.type === 'Process' && !n._blastHidden);
+                    const links = filteredGraphData.links.filter(l => l.label === 'spawned' && !l._blastHidden);
                     const childMap = {};
                     const hasParent = new Set();
                     links.forEach(l => {
@@ -1472,6 +1480,8 @@ export default function App() {
                   height={graphDimensions.height}
                   nodeRelSize={7}
                   warmupTicks={0}
+                  nodeVisibility={n => !n._blastHidden}
+                  linkVisibility={l => !l._blastHidden}
 
                   // Forensic Palette: Type & Hierarchy Aware
                   nodeColor={n => {
@@ -1516,7 +1526,8 @@ export default function App() {
                     handleNodeHover(null);
                   }}
                   onEngineStop={() => {
-                    filteredGraphData.nodes.forEach(n => {
+                    if (!graphRef.current) return;
+                    graphRef.current.graphData().nodes.forEach(n => {
                       if (n.x !== undefined && n.y !== undefined)
                         nodePositionCache.current[n.id] = { x: n.x, y: n.y };
                     });
