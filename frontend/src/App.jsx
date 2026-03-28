@@ -1041,8 +1041,8 @@ export default function App() {
 
               <label className="absolute inset-0 flex items-center justify-center bg-black/80 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity backdrop-blur-sm">
                 <Upload size={16} className="mr-2 text-green-400" />
-                <span className="text-[10px] font-bold text-green-400">UPLOAD / DRAG (.RAW, .JSON)</span>
-                <input type="file" className="hidden" accept=".raw,.vmem,.img,.json" onChange={(e) => setFile(e.target.files[0])} />
+                <span className="text-[10px] font-bold text-green-400">UPLOAD / DRAG (.RAW, .LIME, .VMEM, .JSON)</span>
+                <input type="file" className="hidden" accept=".raw,.vmem,.img,.lime,.json" onChange={(e) => setFile(e.target.files[0])} />
               </label>
             </div>
 
