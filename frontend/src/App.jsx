@@ -400,45 +400,6 @@ export default function App() {
     };
   }, [wsRetryCount]);
 
-  // Poll Celery tasks for completion/sync
-  useEffect(() => {
-    let intervalId;
-    if (taskId) {
-      intervalId = setInterval(async () => {
-        try {
-          const res = await axios.get(`${API_URL}/api/v1/task/${taskId}`);
-          const { status: taskStatus, result } = res.data;
-
-          if (taskStatus === 'SUCCESS') {
-            clearInterval(intervalId);
-            setTaskId(null);
-            addLog(`TASK [${taskId.substring(0, 8)}] SUCCESS. Syncing graph...`);
-            setVerdict(result.ai_verdict);
-            setOsDetails((result.detected_os || 'windows').toUpperCase() + ' — Auto-Detected');
-
-            try {
-              const graphRes = await axios.get(`${API_URL}/api/v1/graph/${dumpIdRef.current}`);
-              setGraphData(graphRes.data);
-              const timeRes = await axios.get(`${API_URL}/api/v1/timeline/${dumpIdRef.current}`);
-              setTimeline(timeRes.data);
-              const vadRes = await axios.get(`${API_URL}/api/v1/vad/${dumpIdRef.current}`);
-              setVadBlocks(vadRes.data);
-            } catch (e) { addLog(`ERROR: Graph sync failed.`); }
-            setGraphMode('threats');
-          } else if (taskStatus === 'PROGRESS') {
-            const { step, progress } = result || {};
-            if (step) setStatus(`${step} [${progress}%]`);
-          } else if (taskStatus === 'FAILURE') {
-            clearInterval(intervalId);
-            setTaskId(null);
-            setStatus("Extraction Failed");
-          }
-        } catch (_) { }
-      }, 2000);
-    }
-    return () => clearInterval(intervalId);
-  }, [taskId]);
-
   // Auto-scroll terminal
   useEffect(() => {
     terminalEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -646,7 +607,11 @@ export default function App() {
     setSymbolLoading(true);
     setSymbolStatus("Negotiating Foundation...");
     try {
-      const resp = await axios.post("/api/v1/symbols/fetch", { banner: osDetails });
+      const fd = new FormData();
+      fd.append("banner", osDetails);
+      const resp = await axios.post(`${API_URL}/api/v1/symbols/fetch`, fd, {
+        headers: { "Content-Type": "multipart/form-data" }
+      });
       if (resp.data.status === "done") {
         setSymbolStatus("Symbols Ready");
         addLog(`Forensic [Symbols]: ${resp.data.file} synchronized.`);
