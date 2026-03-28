@@ -1041,8 +1041,8 @@ export default function App() {
 
               <label className="absolute inset-0 flex items-center justify-center bg-black/80 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity backdrop-blur-sm">
                 <Upload size={16} className="mr-2 text-green-400" />
-                <span className="text-[10px] font-bold text-green-400">UPLOAD / DRAG (.RAW, .JSON)</span>
-                <input type="file" className="hidden" accept=".raw,.vmem,.img,.json" onChange={(e) => setFile(e.target.files[0])} />
+                <span className="text-[10px] font-bold text-green-400">UPLOAD / DRAG (.RAW, .LIME, .VMEM, .JSON)</span>
+                <input type="file" className="hidden" accept=".raw,.vmem,.img,.lime,.json" onChange={(e) => setFile(e.target.files[0])} />
               </label>
             </div>
 
@@ -1393,13 +1393,26 @@ export default function App() {
 
           <div className="p-4 flex-1 overflow-y-auto space-y-4">
             <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
-              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">Process Identity Card</h3>
+              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
+                Process Identity Card
+                {nodeMeta?.os && (
+                  <span className={`text-[8px] px-2 py-0.5 rounded border font-black uppercase tracking-widest ${nodeMeta.os === 'windows' ? 'text-blue-400 border-blue-700/50 bg-blue-900/20' : nodeMeta.os === 'linux' ? 'text-yellow-400 border-yellow-700/50 bg-yellow-900/20' : 'text-purple-400 border-purple-700/50 bg-purple-900/20'}`}>
+                    {nodeMeta.os === 'windows' ? '🪟 WIN' : nodeMeta.os === 'linux' ? '🐧 LIN' : '🍎 MAC'}
+                  </span>
+                )}
+              </h3>
               {selectedNode && nodeMeta ? (
                 <div className="text-[10px] text-gray-400 space-y-1 font-mono">
                   <p><span className="text-green-500 font-bold">PID:</span> {nodeMeta.pid || 'N/A'}</p>
                   <p><span className="text-green-500 font-bold">Image:</span> {nodeMeta.name}</p>
-                  <p><span className="text-green-500 font-bold">User SID:</span> {nodeMeta.sid || 'N/A'}</p>
-                  <p className="text-blue-400 mt-2 p-1 bg-[#000000] rounded overflow-x-auto whitespace-nowrap border border-[#30363d]">{nodeMeta.cmdline || 'N/A'}</p>
+                  <p><span className="text-green-500 font-bold">{nodeMeta.os === 'linux' ? 'UID' : 'User SID'}:</span> {nodeMeta.sid || 'N/A'}</p>
+                  {nodeMeta.rwx_segments > 0 && (
+                    <p><span className="text-red-500 font-bold">RWX Segments:</span> <span className="text-red-400">{nodeMeta.rwx_segments} ⚠</span></p>
+                  )}
+                  {nodeMeta.rootkit_hooks > 0 && (
+                    <p><span className="text-red-500 font-bold animate-pulse">ROOTKIT HOOKS:</span> <span className="text-red-400 font-black">{nodeMeta.rootkit_hooks} DETECTED ☠</span></p>
+                  )}
+                  <p className="text-blue-400 mt-2 p-1 bg-[#000000] rounded overflow-x-auto whitespace-nowrap border border-[#30363d] text-[9px]">{nodeMeta.cmdline || 'N/A'}</p>
                 </div>
               ) : selectedNode ? (
                 <div className="flex flex-col items-center justify-center py-4 gap-2">
@@ -1450,42 +1463,99 @@ export default function App() {
 
             <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
               <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1 flex items-center justify-between">
-                Capa Capabilities <Search size={12} />
+                Capa ATT&amp;CK Capabilities <Search size={12} />
               </h3>
               {nodeMeta && nodeMeta.capa_hits && nodeMeta.capa_hits.length > 0 ? (
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-2 flex flex-wrap gap-1">
                   {nodeMeta.capa_hits.map((m, i) => (
-                    <span key={i} className="text-[9px] bg-indigo-900/30 text-indigo-400 border border-indigo-500/50 px-2 py-1 rounded">{m}</span>
+                    <span key={i} className="text-[9px] bg-indigo-900/30 text-indigo-400 border border-indigo-500/50 px-2 py-0.5 rounded font-mono">{m}</span>
                   ))}
                 </div>
               ) : (
-                <p className="text-[10px] text-gray-500 uppercase tracking-wide mt-2">No capabilities mapped</p>
+                <p className="text-[10px] text-gray-500 uppercase tracking-wide mt-2">No capabilities mapped — binary not carved or capa not matched</p>
               )}
             </div>
 
             <div className="bg-[#0D1117] p-3 rounded border border-[#30363d]">
-              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">FLOSS Deobfuscated Strings</h3>
+              <h3 className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 border-b border-[#30363d] pb-1">FLOSS Decoded Strings</h3>
               {nodeMeta && nodeMeta.floss_strings && nodeMeta.floss_strings.length > 0 ? (
-                <div className="h-24 overflow-y-auto bg-black p-2 rounded border border-[#30363d] text-[9px] font-mono text-gray-400 leading-relaxed font-bold">
-                  {nodeMeta.floss_strings.map((s, i) => <p key={i} className={s.startsWith('http') ? 'text-red-400' : ''}>{s}</p>)}
+                <div className="h-28 overflow-y-auto bg-black p-2 rounded border border-[#30363d] text-[9px] font-mono leading-relaxed custom-scrollbar">
+                  {nodeMeta.floss_strings.map((s, i) => (
+                    <p key={i} className={
+                      s.startsWith('http') || s.startsWith('ftp') ? 'text-red-400' :
+                      /\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(s) ? 'text-orange-400' :
+                      s.includes('cmd') || s.includes('powershell') || s.includes('/bin/') ? 'text-yellow-400' :
+                      'text-gray-400'
+                    }>{s}</p>
+                  ))}
                 </div>
               ) : (
-                <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">No strings extracted</p>
+                <p className="text-[10px] text-gray-500 mt-2 uppercase tracking-wide">No decoded strings — binary not carved or FLOSS found nothing</p>
               )}
             </div>
+
+            {/* Bash History (Linux only) */}
+            {nodeMeta && nodeMeta.bash_history && nodeMeta.bash_history.length > 0 && (
+              <div className="bg-[#0D1117] p-3 rounded border border-yellow-900/50">
+                <h3 className="text-[10px] text-yellow-400 uppercase tracking-widest mb-2 border-b border-yellow-900/50 pb-1 flex items-center gap-2">
+                  <Terminal size={12} /> Bash History (from memory)
+                </h3>
+                <div className="h-24 overflow-y-auto bg-black p-2 rounded border border-[#30363d] text-[9px] font-mono leading-relaxed custom-scrollbar">
+                  {nodeMeta.bash_history.map((cmd, i) => (
+                    <p key={i} className={cmd.includes('wget') || cmd.includes('curl') || cmd.includes('chmod') || cmd.includes('nc ') ? 'text-red-400' : 'text-green-400'}>
+                      $ {cmd}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Suspicious Libraries */}
+            {nodeMeta && nodeMeta.suspicious_libs && nodeMeta.suspicious_libs.length > 0 && (
+              <div className="bg-[#0D1117] p-3 rounded border border-orange-900/50">
+                <h3 className="text-[10px] text-orange-400 uppercase tracking-widest mb-2 border-b border-orange-900/50 pb-1">Suspicious Loaded Libraries</h3>
+                <div className="space-y-1">
+                  {nodeMeta.suspicious_libs.map((lib, i) => (
+                    <p key={i} className="text-[9px] font-mono text-orange-300 bg-orange-900/10 px-2 py-0.5 rounded truncate">{lib}</p>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* AI Remediation Generator */}
             {selectedNode && (selectedNode.group === 3 || selectedNode.group === 4) && (
               <div className="bg-[#0D1117] p-3 rounded border border-green-900/50 relative overflow-hidden">
-                <div className="absolute top-0 left-0 w-1 h-full bg-green-500 pl-1"></div>
+                <div className="absolute top-0 left-0 w-1 h-full bg-green-500"></div>
                 <h3 className="text-[10px] text-green-400 uppercase tracking-wider mb-2 border-b border-green-900/50 pb-1 flex items-center gap-2">
-                  <Terminal size={12} /> AI Remediation Plan
+                  <Terminal size={12} /> Remediation Plan
                 </h3>
-                <div className="font-mono text-[9px] bg-black p-2 rounded text-green-300 border border-[#30363d]">
+                <div className="font-mono text-[9px] bg-black p-2 rounded text-green-300 border border-[#30363d] space-y-1">
                   {selectedNode.group === 4 ? (
-                    <p># Isolate C2 Traffic<br />iptables -A INPUT -s {selectedNode.name} -j DROP<br />iptables -A OUTPUT -d {selectedNode.name} -j DROP</p>
+                    <>
+                      <p className="text-gray-500"># Block C2 IP (cross-platform)</p>
+                      <p>iptables -A INPUT -s {selectedNode.name} -j DROP</p>
+                      <p>iptables -A OUTPUT -d {selectedNode.name} -j DROP</p>
+                    </>
+                  ) : nodeMeta?.os === 'linux' ? (
+                    <>
+                      <p className="text-gray-500"># Kill & investigate (Linux)</p>
+                      <p>kill -9 {selectedNode.pid}</p>
+                      <p>ls -la /proc/{selectedNode.pid}/exe</p>
+                      <p>cat /proc/{selectedNode.pid}/maps | grep rwx</p>
+                    </>
+                  ) : nodeMeta?.os === 'mac' ? (
+                    <>
+                      <p className="text-gray-500"># Kill & investigate (macOS)</p>
+                      <p>kill -9 {selectedNode.pid}</p>
+                      <p>lsof -p {selectedNode.pid}</p>
+                      <p>vmmap {selectedNode.pid} | grep -i rwx</p>
+                    </>
                   ) : (
-                    <p># Kill process & quarantine<br />Get-Process -Id {selectedNode.pid} | Stop-Process -Force<br />Remove-Item -Path "C:\Windows\System32\{selectedNode.name}" -Force</p>
+                    <>
+                      <p className="text-gray-500"># Kill & quarantine (Windows)</p>
+                      <p>Stop-Process -Id {selectedNode.pid} -Force</p>
+                      <p>Get-Process -Id {selectedNode.pid} | Select Path</p>
+                    </>
                   )}
                 </div>
               </div>

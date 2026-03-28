@@ -11,6 +11,7 @@ ai_models/*.bin
 *.vmem
 *.img
 *.dmp
+*.lime
 backend/__pycache__/
 backend/core/__pycache__/
 frontend/node_modules/

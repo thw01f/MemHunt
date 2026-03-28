@@ -1,6 +1,7 @@
 fastapi
 uvicorn
 python-multipart
+pycryptodome
 volatility3
 pefile
 flare-capa
