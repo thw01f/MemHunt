@@ -429,7 +429,7 @@ def process_memory_dump(self, dump_path: str, settings: dict = None):
     for row in telemetry.get("windows.dlllist.DllList", []):
         p = _pid(row)
         if p:
-            dll_map.setdefault(p, []).append(row.get("Path") or row.get("Base") or "")
+            dll_map.setdefault(p, []).append(str(row.get("Path") or ""))
     for row in telemetry.get("linux.library_list.LibraryList", []):
         # linux.library_list uses "Pid" (capital P, lowercase id) not "PID"
         p = row.get("Pid") or row.get("PID")
