@@ -59,6 +59,7 @@ export default function App() {
 
   const yaraInputRef = useRef(null); // YARA textarea ref
   const [graphSearch, setGraphSearch] = useState(''); // Graph node search filter
+  const nodePositionCache = useRef({}); // Persist node x/y across filter/mode changes
   const [copiedFloss, setCopiedFloss] = useState(false); // Copy FLOSS feedback
   const [copiedYara, setCopiedYara] = useState(false); // Copy YARA result feedback
   const graphContainerRef = useRef(null); // Dynamic graph sizing
@@ -235,7 +236,9 @@ export default function App() {
       else if (!isParent && hasParent) role = 'LEAF';
       else if (n.type === 'Process') role = 'STANDALONE';
 
-      return { ...n, forensicRole: role };
+      // Inject cached positions so nodes don't scatter on filter/mode changes
+      const cached = nodePositionCache.current[n.id];
+      return { ...n, forensicRole: role, ...(cached ? { x: cached.x, y: cached.y } : {}) };
     });
 
     // Search filter — highlight matching nodes, dim others
@@ -1427,9 +1430,9 @@ export default function App() {
                 </div>
               </div>
             )}
-            {activeTab === 'graph' && !showProcessTree ? (
-              <>
-                {graphData.nodes.length === 0 && (
+            {/* ForceGraph stays mounted to preserve simulation positions — hidden via CSS when tree view or other tab active */}
+            <div style={{ display: activeTab === 'graph' && !showProcessTree ? 'block' : 'none' }} className="absolute inset-0">
+              {graphData.nodes.length === 0 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
                     <div className="relative mb-6">
                       <Database size={56} className="text-blue-500/20 animate-pulse" />
@@ -1488,7 +1491,16 @@ export default function App() {
                   }}
                   onNodeHover={handleNodeHover}
                   onNodeDrag={handleNodeHover}
-                  onNodeDragEnd={() => handleNodeHover(null)}
+                  onNodeDragEnd={node => {
+                    nodePositionCache.current[node.id] = { x: node.x, y: node.y };
+                    handleNodeHover(null);
+                  }}
+                  onEngineStop={() => {
+                    filteredGraphData.nodes.forEach(n => {
+                      if (n.x !== undefined && n.y !== undefined)
+                        nodePositionCache.current[n.id] = { x: n.x, y: n.y };
+                    });
+                  }}
 
                   nodeCanvasObject={(node, ctx, globalScale) => {
                     const score = node.score || 0;
@@ -1540,8 +1552,7 @@ export default function App() {
                     }
                   }}
                 />
-              </>
-            ) : null}
+            </div>
             {activeTab === 'attack' && (
               <div className="flex-1 overflow-y-auto p-4 custom-scrollbar h-full">
                 <div className="mb-3 flex items-center gap-3">
@@ -1822,7 +1833,13 @@ export default function App() {
                       </div>
                     )}
                     {!enrichData.configured && (
-                      <p className="text-gray-600 text-[8px]">Set VT_API_KEY / ABUSEIPDB_API_KEY env vars for full enrichment. GeoIP is always free.</p>
+                      <div className="bg-[#161b22] border border-yellow-900/30 rounded p-2 text-[8px]">
+                        <p className="text-yellow-400 font-bold mb-1">GeoIP active (no key needed)</p>
+                        <p className="text-gray-500">For VT + AbuseIPDB: add keys in docker-compose.yml:</p>
+                        <p className="text-gray-600 font-mono mt-1">VT_API_KEY=your_key</p>
+                        <p className="text-gray-600 font-mono">ABUSEIPDB_API_KEY=your_key</p>
+                        <p className="text-gray-600 mt-1">Then: docker compose build &amp;&amp; docker compose up -d</p>
+                      </div>
                     )}
                   </div>
                 )}
