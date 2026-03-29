@@ -1526,7 +1526,7 @@ export default function App() {
         </div>
 
         {/* CENTER CANVAS: War Room */}
-        <div className="flex-1 flex flex-col relative overflow-hidden min-w-[500px]">
+        <div className="flex-1 flex flex-col relative overflow-hidden min-w-[380px]">
           <div className="h-16 border-b border-[#30363d] bg-[#161B22] flex items-center px-4 justify-between z-10 shrink-0">
             <div className="flex gap-2">
               <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'graph' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('graph')}>Topology Graph</button>
@@ -1759,16 +1759,16 @@ export default function App() {
             <div style={{ opacity: activeTab === 'graph' && !showProcessTree ? 1 : 0, pointerEvents: activeTab === 'graph' && !showProcessTree ? 'auto' : 'none' }} className="absolute inset-0">
               {graphData.nodes.length === 0 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
-                    <div className="relative mb-6">
-                      <Database size={56} className="text-blue-500/20 animate-pulse" />
+                    <div className="relative mb-4">
+                      <Database size={40} className="text-blue-500/20 animate-pulse" />
                       <div className="absolute inset-0 flex items-center justify-center">
-                        <Activity size={24} className="text-blue-500/40 animate-spin-slow" />
+                        <Activity size={18} className="text-blue-500/40 animate-spin-slow" />
                       </div>
                     </div>
-                    <p className="text-[12px] uppercase tracking-[0.4em] font-black text-white/40 mb-2">Awaiting Forensic Extraction</p>
+                    <p className="text-[11px] uppercase tracking-[0.35em] font-black text-white/30 mb-2">Awaiting Forensic Extraction</p>
                     <div className="flex items-center gap-2 px-3 py-1 bg-white/5 border border-white/10 rounded-full">
                       <div className="w-1.5 h-1.5 bg-blue-500 rounded-full animate-ping"></div>
-                      <p className="text-[9px] uppercase tracking-widest text-blue-500/60 font-bold">Lucy AI Standby: {file ? 'BUFFER_INGESTED' : 'READY_FOR_UPLOAD'}</p>
+                      <p className="text-[9px] uppercase tracking-widest text-blue-500/50 font-bold">Lucy AI Standby: {file ? 'BUFFER_INGESTED' : 'READY_FOR_UPLOAD'}</p>
                     </div>
                   </div>
                 )}
@@ -1884,11 +1884,11 @@ export default function App() {
               </div>
             ) : null}
             {/* Grid Overlay */}
-            <div className="absolute inset-0 opacity-[0.05] pointer-events-none" style={{ backgroundImage: 'linear-gradient(#30363d 1px, transparent 1px), linear-gradient(90deg, #30363d 1px, transparent 1px)', backgroundSize: '30px 30px' }}></div>
+            <div className="absolute inset-0 opacity-[0.08] pointer-events-none" style={{ backgroundImage: 'linear-gradient(#30363d 1px, transparent 1px), linear-gradient(90deg, #30363d 1px, transparent 1px)', backgroundSize: '40px 40px' }}></div>
           </div>
 
           {/* Zone 4: Terminal Logs */}
-          <div className="h-[180px] border-t border-[#30363d] bg-[#0D1117] p-2 flex flex-col z-10 shrink-0">
+          <div className="h-[230px] border-t border-[#30363d] bg-[#0D1117] p-2 flex flex-col z-10 shrink-0">
             <div className="text-xs text-gray-500 mb-2 flex items-center justify-between">
               <div className="flex items-center gap-2"><Terminal size={14} /> Live Extraction Logs</div>
               <div className="flex items-center gap-2 text-[10px]">
