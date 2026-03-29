@@ -238,8 +238,7 @@ export default function App() {
   useEffect(() => {
     // Release any stale fx/fy pins when the base data changes (not search changes),
     // so the new graph lays out freely after a case switch or new analysis.
-    const graphDataChanged = prevGraphDataRef2.current !== graphData;
-    if (graphDataChanged) {
+    if (prevGraphDataRef2.current !== graphData) {
       prevGraphDataRef2.current = graphData;
       if (graphRef.current) {
         try { graphRef.current.graphData().nodes.forEach(n => { delete n.fx; delete n.fy; }); } catch {}
@@ -288,13 +287,6 @@ export default function App() {
     }
 
     setFilteredGraphData({ nodes: finalNodes, links: finalLinks });
-
-    // Auto zoom-to-fit when base graph data changes (new case / new analysis)
-    if (graphDataChanged && finalNodes.length > 0) {
-      setTimeout(() => {
-        if (graphRef.current) try { graphRef.current.zoomToFit(600, 60); } catch {}
-      }, 400);
-    }
   }, [graphData, graphSearch]);
 
   // Snapshot all current node positions from the live graph instance before any data change
@@ -347,49 +339,29 @@ export default function App() {
   // _renderFrame() after the animation loop has stopped, clearing the
   // canvas without repainting → blank graph.
 
-  // ── Node colour palette (shared between nodeColor + nodeCanvasObject) ──
-  const nodeBaseColor = useCallback((n) => {
-    const score = n.score || 0;
-    if (score > 75)                          return '#ff3b5c'; // MALICIOUS — crimson
-    if (score > 40)                          return '#ff9f0a'; // SUSPICIOUS — amber
-    if (n.type === 'Network Socket')         return '#bf5af2'; // network — violet
-    const hl = highlightNodes.has(n.id);
-    if (hl)                                  return '#30d158'; // highlighted — green
+  const fgNodeColor = useCallback((n) => {
+    const isHighlighted = highlightNodes.has(n.id);
+    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.2)';
+    if (n.score > 75) return '#ff4b4b';
+    if (n.score > 40) return '#f0ad4e';
+    if (n.type === 'Network Socket') return '#bf7af0';
+    if (isHighlighted) return '#22c55e';
     switch (n.forensicRole) {
-      case 'ROOT':         return '#1dfd60'; // root process — bright green
-      case 'INTERMEDIATE': return '#5856d6'; // mid-chain — indigo
-      case 'LEAF':         return '#48484a'; // leaf — grey
-      default:             return '#636366'; // unknown — dark grey
+      case 'ROOT': return '#1dfd60';
+      case 'INTERMEDIATE': return '#6366f1';
+      case 'LEAF': return '#94a3b8';
+      default: return '#d1d5db';
     }
   }, [highlightNodes]);
 
-  const fgNodeColor = useCallback((n) => {
-    const isHighlighted = highlightNodes.has(n.id);
-    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(80,80,80,0.15)';
-    return nodeBaseColor(n);
-  }, [highlightNodes, nodeBaseColor]);
-
   const fgLinkColor = useCallback((l) => {
-    const isHL = highlightLinks.has(l);
-    if (highlightLinks.size > 0 && !isHL) return 'rgba(80,80,80,0.08)';
-    if (isHL) return 'rgba(48,209,88,0.85)';
-    const type = l.label || '';
-    if (type === 'connected_to') return 'rgba(191,90,242,0.35)'; // purple — network edge
-    return 'rgba(99,102,241,0.3)'; // indigo — spawn edge
+    const isHighlighted = highlightLinks.has(l);
+    if (highlightLinks.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.1)';
+    return isHighlighted ? 'rgba(34, 197, 94, 0.8)' : 'rgba(150, 150, 150, 0.25)';
   }, [highlightLinks]);
 
-  const fgLinkWidth = useCallback((l) => highlightLinks.has(l) ? 2.5 : 0.9, [highlightLinks]);
-  const fgLinkParticles = useCallback((l) => highlightLinks.has(l) ? 5 : 0, [highlightLinks]);
-  const fgLinkArrowLength = useCallback((l) => {
-    const isHL = highlightLinks.has(l);
-    return isHL ? 6 : 4;
-  }, [highlightLinks]);
-  const fgLinkArrowColor = useCallback((l) => {
-    if (highlightLinks.has(l)) return 'rgba(48,209,88,0.9)';
-    const type = l.label || '';
-    return type === 'connected_to' ? 'rgba(191,90,242,0.6)' : 'rgba(99,102,241,0.5)';
-  }, [highlightLinks]);
-
+  const fgLinkWidth = useCallback((l) => highlightLinks.has(l) ? 3 : 1.2, [highlightLinks]);
+  const fgLinkParticles = useCallback((l) => highlightLinks.has(l) ? 4 : 0, [highlightLinks]);
   const fgNodeVisibility = useCallback((n) => !blastHiddenRef.current.nodeIds.has(n.id), []);
   const fgLinkVisibility = useCallback((l) => {
     const sid = typeof l.source === 'object' ? l.source.id : l.source;
@@ -398,149 +370,42 @@ export default function App() {
   }, []);
 
   const fgNodeCanvasObject = useCallback((node, ctx, globalScale) => {
-    const score   = node.score || 0;
-    const isThreat    = score > 75;
-    const isSuspicious= score > 40 && !isThreat;
-    const isNetwork   = node.type === 'Network Socket';
-    const isSelected  = selectedNode?.id === node.id;
-    const isHL        = highlightNodes.has(node.id);
-    const isDimmed    = (highlightNodes.size > 0 && !isHL) || node._dimmed;
-
-    const baseSize = isNetwork ? 5.5 : (isThreat ? 10 : isSuspicious ? 8 : 6.5);
-    const size     = baseSize * (isSelected ? 1.35 : 1);
-    const alpha    = isDimmed ? 0.10 : 1;
-
-    const primary = nodeBaseColor(node);
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-
-    // ── 1. Outer glow ────────────────────────────────────────────────
-    if (!isDimmed && (isThreat || isSuspicious || isSelected || isHL)) {
-      const glowR = size * (isThreat ? 3.2 : 2.5);
-      const g0 = ctx.createRadialGradient(node.x, node.y, size * 0.2, node.x, node.y, glowR);
-      if (isThreat) {
-        g0.addColorStop(0, 'rgba(255,59,92,0.45)');
-        g0.addColorStop(0.5, 'rgba(255,59,92,0.15)');
-      } else if (isSuspicious) {
-        g0.addColorStop(0, 'rgba(255,159,10,0.35)');
-        g0.addColorStop(0.5, 'rgba(255,159,10,0.10)');
-      } else if (isSelected) {
-        g0.addColorStop(0, 'rgba(255,255,255,0.20)');
-        g0.addColorStop(0.5, 'rgba(255,255,255,0.06)');
-      } else {
-        g0.addColorStop(0, 'rgba(48,209,88,0.25)');
-        g0.addColorStop(0.5, 'rgba(48,209,88,0.06)');
-      }
-      g0.addColorStop(1, 'rgba(0,0,0,0)');
+    const score = node.score || 0;
+    const isThreat = score > 75;
+    const isSelected = selectedNode?.id === node.id;
+    const isHighlighted = highlightNodes.has(node.id);
+    const isDimmed = (highlightNodes.size > 0 && !isHighlighted) || node._dimmed;
+    const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
+    const opacity = isDimmed ? 0.35 : 1;
+    if ((isThreat || isHighlighted) && !isDimmed) {
       ctx.beginPath();
-      ctx.arc(node.x, node.y, glowR, 0, Math.PI * 2);
-      ctx.fillStyle = g0;
+      ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
+      ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(34, 197, 94, 0.1)';
       ctx.fill();
     }
-
-    // ── 2. Node body (radial gradient for 3D depth) ──────────────────
     ctx.beginPath();
-    ctx.arc(node.x, node.y, size, 0, Math.PI * 2);
-    const bg = ctx.createRadialGradient(
-      node.x - size * 0.38, node.y - size * 0.38, 0,
-      node.x, node.y, size
-    );
-    bg.addColorStop(0,   primary + 'ff');
-    bg.addColorStop(0.6, primary + 'cc');
-    bg.addColorStop(1,   primary + '66');
-    ctx.fillStyle = bg;
+    ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
+    ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(34, 197, 94, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
     ctx.fill();
-
-    // ── 3. Body stroke ───────────────────────────────────────────────
-    if (!isDimmed) {
-      ctx.strokeStyle = primary;
-      ctx.lineWidth   = (isThreat ? 1.8 : 1.2) / globalScale;
-      ctx.stroke();
-    }
-
-    // ── 4. Score arc (partial ring showing threat %) ─────────────────
-    if (score > 5 && !isDimmed) {
-      const arcEnd = -Math.PI / 2 + (Math.PI * 2 * score / 100);
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, size + 3.5 / globalScale, -Math.PI / 2, arcEnd);
-      ctx.strokeStyle = primary;
-      ctx.lineWidth   = 2.2 / globalScale;
-      ctx.globalAlpha = isThreat ? 1 : 0.7;
-      ctx.stroke();
-      ctx.globalAlpha = alpha;
-    }
-
-    // ── 5. Icon inside node ──────────────────────────────────────────
-    if (globalScale > 0.45 && !isDimmed) {
-      ctx.fillStyle = 'rgba(255,255,255,0.88)';
-      ctx.font      = `900 ${(size * 0.9).toFixed(1)}px "Inter", monospace`;
-      ctx.textAlign     = 'center';
-      ctx.textBaseline  = 'middle';
-      const icon = isNetwork ? 'N' : isThreat ? '!' : node.forensicRole === 'ROOT' ? 'R' : 'P';
-      ctx.fillText(icon, node.x, node.y + 0.5);
-    }
-
-    // ── 6. Selection dashed ring ─────────────────────────────────────
-    if (isSelected) {
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, size + 5.5 / globalScale, 0, Math.PI * 2);
+    if (isSelected && !isDimmed) {
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth   = 1.5 / globalScale;
-      ctx.setLineDash([6 / globalScale, 3.5 / globalScale]);
+      ctx.lineWidth = 2 / globalScale;
       ctx.stroke();
-      ctx.setLineDash([]);
     }
-
-    ctx.restore();
-
-    // ── 7. Label with pill background ───────────────────────────────
-    if (!isDimmed || globalScale > 0.85) {
-      const score40 = score > 40;
-      const suffix = isSelected
-        ? (node.pid  ? ` · ${node.pid}` : '') + (score > 0 ? ` · ${score.toFixed(0)}%` : '')
-        : (score40   ? ` ${score.toFixed(0)}%` : '');
-      const label  = (node.name || '') + suffix;
-      const fSize  = Math.max(9, (isSelected ? 14 : 11)) / globalScale;
-
-      ctx.save();
-      ctx.font         = `${isSelected ? '700' : '500'} ${fSize}px "Inter","Segoe UI",system-ui,sans-serif`;
-      ctx.textAlign    = 'center';
+    if (!isDimmed || globalScale > 0.8) {
+      const label = `${node.name}${isSelected ? ` [PID: ${node.pid || '?'}]` : ''}`;
+      const fontSize = (isSelected ? 16 : 13) / globalScale;
+      ctx.font = `${isSelected ? '900 ' : 'bold '}${fontSize}px Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+      ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-
-      const tw = ctx.measureText(label).width;
-      const px = 4.5 / globalScale;
-      const py = 2.5 / globalScale;
-      const ty = node.y + size + 5 / globalScale;
-      const ph = fSize + py * 2;
-      const pw = tw  + px * 2;
-      const pr = Math.min(ph / 2, 4 / globalScale);
-      const bx = node.x - pw / 2;
-      const by = ty - py;
-
-      // Pill
-      ctx.fillStyle  = 'rgba(0,0,0,0.72)';
-      ctx.globalAlpha = isDimmed ? 0.25 : 0.92;
-      ctx.beginPath();
-      ctx.moveTo(bx + pr, by);
-      ctx.arcTo(bx + pw, by,      bx + pw, by + ph, pr);
-      ctx.arcTo(bx + pw, by + ph, bx,      by + ph, pr);
-      ctx.arcTo(bx,      by + ph, bx,      by,      pr);
-      ctx.arcTo(bx,      by,      bx + pw, by,      pr);
-      ctx.closePath();
-      ctx.fill();
-
-      // Text
-      ctx.globalAlpha = isDimmed ? 0.30 : 1;
-      ctx.fillStyle = isThreat    ? '#ff6b80'
-                    : isSuspicious? '#ffc94d'
-                    : isNetwork   ? '#d8b4fe'
-                    : isHL        ? '#86efac'
-                    : '#e2e8f0';
-      ctx.fillText(label, node.x, ty);
-      ctx.restore();
+      ctx.shadowColor = 'rgba(0,0,0,0.8)';
+      ctx.shadowBlur = 4;
+      const textOpacity = isDimmed ? 0.45 : 1;
+      ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${textOpacity})` : (isHighlighted ? `rgba(255, 255, 255, 1)` : `rgba(220, 220, 220, ${textOpacity})`);
+      ctx.fillText(label, node.x, node.y + size + (4 / globalScale));
+      ctx.shadowBlur = 0;
     }
-  }, [selectedNode, highlightNodes, nodeBaseColor]);
+  }, [selectedNode, highlightNodes]);
 
   const fgOnBackgroundClick = useCallback(() => {
     setSelectedNode(null);
@@ -1745,7 +1610,7 @@ export default function App() {
                   graphData={filteredGraphData}
                   width={graphDimensions.width}
                   height={graphDimensions.height}
-                  nodeRelSize={6}
+                  nodeRelSize={7}
                   warmupTicks={0}
                   d3AlphaMin={0}
                   cooldownTime={Infinity}
@@ -1754,13 +1619,8 @@ export default function App() {
                   nodeColor={fgNodeColor}
                   linkColor={fgLinkColor}
                   linkWidth={fgLinkWidth}
-                  linkCurvature={0.12}
-                  linkDirectionalArrowLength={fgLinkArrowLength}
-                  linkDirectionalArrowRelPos={1}
-                  linkDirectionalArrowColor={fgLinkArrowColor}
                   linkDirectionalParticles={fgLinkParticles}
-                  linkDirectionalParticleWidth={2}
-                  linkDirectionalParticleColor={fgLinkArrowColor}
+                  linkDirectionalParticleWidth={1.5}
                   backgroundColor="#000000"
                   onNodeClick={handleNodeClick}
                   onBackgroundClick={fgOnBackgroundClick}
@@ -1769,7 +1629,6 @@ export default function App() {
                   onNodeDragEnd={fgOnNodeDragEnd}
                   onEngineStop={fgOnEngineStop}
                   nodeCanvasObject={fgNodeCanvasObject}
-                  nodeCanvasObjectMode="replace"
                 />
             </div>
             {activeTab === 'attack' && (
