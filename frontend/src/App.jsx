@@ -187,27 +187,52 @@ export default function App() {
   // Persist active tab to localStorage
   useEffect(() => { localStorage.setItem('mh_tab', activeTab); }, [activeTab]);
 
-  // ── Graph Filtering Logic ──────────────────────────────────────────
-  useEffect(() => {
-    let nodes = graphData.nodes;
-    let links = graphData.links;
+  // Blast-radius hidden IDs live in a ref so they update without touching filteredGraphData.
+  // This avoids restarting the d3 simulation on every toggle (which was blanking the canvas).
+  const blastHiddenRef = useRef({ nodeIds: new Set(), linkSrcTgts: new Set() });
 
-    // Blast radius: compute which nodes/links to hide — but keep ALL in d3 so positions are never lost
-    let blastHiddenIds = new Set();
-    if (graphMode !== 'all') {
-      const maliciousNodeIds = new Set(graphData.nodes.filter(n => n.group === 3).map(n => n.id));
+  useEffect(() => {
+    if (graphMode === 'all') {
+      blastHiddenRef.current = { nodeIds: new Set(), linkSrcTgts: new Set() };
+    } else {
+      // Use score > 75 (reliable) AND group === 3 (legacy) to find malicious nodes
+      const maliciousIds = new Set(
+        graphData.nodes.filter(n => (n.score || 0) > 75 || n.group === 3).map(n => n.id)
+      );
       const neighborIds = new Set();
       graphData.links.forEach(link => {
         const sid = typeof link.source === 'object' ? link.source.id : link.source;
         const tid = typeof link.target === 'object' ? link.target.id : link.target;
-        if (maliciousNodeIds.has(sid)) neighborIds.add(tid);
-        if (maliciousNodeIds.has(tid)) neighborIds.add(sid);
+        if (maliciousIds.has(sid)) neighborIds.add(tid);
+        if (maliciousIds.has(tid)) neighborIds.add(sid);
       });
-      const visibleIds = new Set([...maliciousNodeIds, ...neighborIds]);
-      graphData.nodes.forEach(n => { if (!visibleIds.has(n.id)) blastHiddenIds.add(n.id); });
+      const visibleIds = new Set([...maliciousIds, ...neighborIds]);
+      blastHiddenRef.current = {
+        nodeIds: new Set(graphData.nodes.filter(n => !visibleIds.has(n.id)).map(n => n.id)),
+        linkSrcTgts: new Set(),
+      };
     }
+    // After updating the ref, force a single repaint by pinning nodes and reheating
+    setTimeout(() => {
+      if (!graphRef.current) return;
+      try {
+        const liveNodes = graphRef.current.graphData().nodes;
+        liveNodes.forEach(n => { if (n.x != null) { n.fx = n.x; n.fy = n.y; } });
+        graphRef.current.d3ReheatSimulation();
+        setTimeout(() => {
+          if (!graphRef.current) return;
+          graphRef.current.graphData().nodes.forEach(n => { delete n.fx; delete n.fy; });
+        }, 400);
+      } catch {}
+    }, 20);
+  }, [graphMode, graphData]);
 
-    // Role Differentiation Logic — use all links for accurate role assignment
+  // ── Graph Filtering Logic (search only — blast radius handled via ref above) ──
+  useEffect(() => {
+    const nodes = graphData.nodes;
+    const links = graphData.links;
+
+    // Role Differentiation Logic
     const spawnedIn = new Set();
     const spawnedOut = new Set();
     links.forEach(l => {
@@ -228,29 +253,17 @@ export default function App() {
       else if (n.type === 'Process') role = 'STANDALONE';
 
       const cached = nodePositionCache.current[n.id];
-      return {
-        ...n,
-        forensicRole: role,
-        _blastHidden: blastHiddenIds.has(n.id),
-        ...(cached ? { x: cached.x, y: cached.y } : {}),
-      };
+      return { ...n, forensicRole: role, ...(cached ? { x: cached.x, y: cached.y } : {}) };
     });
 
-    // Search filter — highlight matching nodes, dim others
+    // Search filter — dim non-matching nodes
     let finalNodes = enrichedNodes;
-    let finalLinks = links.map(l => ({
-      ...l,
-      _blastHidden: (() => {
-        const sid = typeof l.source === 'object' ? l.source.id : l.source;
-        const tid = typeof l.target === 'object' ? l.target.id : l.target;
-        return blastHiddenIds.has(sid) || blastHiddenIds.has(tid);
-      })(),
-    }));
+    let finalLinks = [...links];
     if (graphSearch.trim()) {
       const q = graphSearch.trim().toLowerCase();
       const matchIds = new Set(enrichedNodes.filter(n => (n.name || '').toLowerCase().includes(q) || String(n.pid || '').includes(q)).map(n => n.id));
       finalNodes = enrichedNodes.map(n => ({ ...n, _dimmed: !matchIds.has(n.id) }));
-      finalLinks = finalLinks.map(l => {
+      finalLinks = links.map(l => {
         const sid = typeof l.source === 'object' ? l.source.id : l.source;
         const tid = typeof l.target === 'object' ? l.target.id : l.target;
         return { ...l, _dimmed: !matchIds.has(sid) && !matchIds.has(tid) };
@@ -258,7 +271,7 @@ export default function App() {
     }
 
     setFilteredGraphData({ nodes: finalNodes, links: finalLinks });
-  }, [graphData, graphMode, graphSearch]);
+  }, [graphData, graphSearch]);
 
   // Snapshot all current node positions from the live graph instance before any data change
   const snapshotPositions = () => {
@@ -273,7 +286,6 @@ export default function App() {
   };
 
   const toggleGraphMode = () => {
-    snapshotPositions();
     setGraphMode(prev => prev === 'all' ? 'threats' : 'all');
   };
 
@@ -334,8 +346,12 @@ export default function App() {
 
   const fgLinkWidth = useCallback((l) => highlightLinks.has(l) ? 3 : 1.2, [highlightLinks]);
   const fgLinkParticles = useCallback((l) => highlightLinks.has(l) ? 4 : 0, [highlightLinks]);
-  const fgNodeVisibility = useCallback((n) => !n._blastHidden, []);
-  const fgLinkVisibility = useCallback((l) => !l._blastHidden, []);
+  const fgNodeVisibility = useCallback((n) => !blastHiddenRef.current.nodeIds.has(n.id), []);
+  const fgLinkVisibility = useCallback((l) => {
+    const sid = typeof l.source === 'object' ? l.source.id : l.source;
+    const tid = typeof l.target === 'object' ? l.target.id : l.target;
+    return !blastHiddenRef.current.nodeIds.has(sid) && !blastHiddenRef.current.nodeIds.has(tid);
+  }, []);
 
   const fgNodeCanvasObject = useCallback((node, ctx, globalScale) => {
     const score = node.score || 0;
@@ -1477,7 +1493,7 @@ export default function App() {
               )}
               {graphData.nodes.length > 0 && (
                 <span className="text-[10px] text-gray-600 font-mono hidden xl:block">
-                  {filteredGraphData.nodes.filter(n => !n._blastHidden).length}/{graphData.nodes.length} nodes
+                  {filteredGraphData.nodes.filter(n => !blastHiddenRef.current.nodeIds.has(n.id)).length}/{graphData.nodes.length} nodes
                 </span>
               )}
               {hiddenProcs.length > 0 && (
@@ -1501,8 +1517,13 @@ export default function App() {
               <div className="flex-1 overflow-y-auto p-4 bg-black custom-scrollbar h-full">
                 <div className="font-mono text-[10px] space-y-0.5">
                   {(() => {
-                    const nodes = filteredGraphData.nodes.filter(n => n.type === 'Process' && !n._blastHidden);
-                    const links = filteredGraphData.links.filter(l => l.label === 'spawned' && !l._blastHidden);
+                    const nodes = filteredGraphData.nodes.filter(n => n.type === 'Process' && !blastHiddenRef.current.nodeIds.has(n.id));
+                    const links = filteredGraphData.links.filter(l => {
+                      if (l.label !== 'spawned') return false;
+                      const sid = typeof l.source === 'object' ? l.source.id : l.source;
+                      const tid = typeof l.target === 'object' ? l.target.id : l.target;
+                      return !blastHiddenRef.current.nodeIds.has(sid) && !blastHiddenRef.current.nodeIds.has(tid);
+                    });
                     const childMap = {};
                     const hasParent = new Set();
                     links.forEach(l => {
