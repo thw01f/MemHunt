@@ -334,6 +334,11 @@ async def get_cases(_: dict = Depends(verify_token)):
             dump_id = data.get("dump_id", json_path.stem)
             verdict = data.get("verdict", {})
             file_size_bytes = json_path.stat().st_size
+            # Compute actual memory dump size from the dumps directory
+            dump_dir = workspace_path("dumps") / dump_id
+            dump_size_bytes = sum(
+                f.stat().st_size for f in dump_dir.rglob("*") if f.is_file()
+            ) if dump_dir.exists() else None
             file_cases[dump_id] = {
                 "dump_id": dump_id,
                 "source": "file",
@@ -344,6 +349,7 @@ async def get_cases(_: dict = Depends(verify_token)):
                 "malicious_nodes": neo4j_cases.get(dump_id, {}).get("malicious_nodes", 0),
                 "detected_os": data.get("detected_os", "unknown"),
                 "file_size_bytes": file_size_bytes,
+                "dump_size_bytes": dump_size_bytes,
             }
         except Exception:
             pass

@@ -608,6 +608,7 @@ export default function App() {
   const [auditLog, setAuditLog] = useState([]);
   const [auditOpen, setAuditOpen] = useState(false);
   const [showProcessTree, setShowProcessTree] = useState(false);
+  const [treeScale, setTreeScale] = useState(1);
   const [reportLoading, setReportLoading] = useState(false);
 
   // WebSocket for Real-time Forensic Logs
@@ -1519,6 +1520,26 @@ export default function App() {
                 >
                   <div className="w-3 h-3 bg-white rounded-full shadow-md"></div>
                 </div>
+                {showProcessTree && (
+                  <div className="flex items-center gap-1 ml-1">
+                    <button
+                      onClick={() => setTreeScale(s => Math.min(s + 0.15, 2.5))}
+                      className="w-5 h-5 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-white hover:border-green-500 transition-colors text-xs font-bold"
+                      title="Zoom In"
+                    >+</button>
+                    <span className="text-[9px] text-gray-600 w-7 text-center">{Math.round(treeScale * 100)}%</span>
+                    <button
+                      onClick={() => setTreeScale(s => Math.max(s - 0.15, 0.4))}
+                      className="w-5 h-5 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-white hover:border-green-500 transition-colors text-xs font-bold"
+                      title="Zoom Out"
+                    >−</button>
+                    <button
+                      onClick={() => setTreeScale(1)}
+                      className="text-[8px] px-1.5 h-5 bg-[#0D1117] border border-[#30363d] rounded text-gray-600 hover:text-white hover:border-green-500 transition-colors font-bold"
+                      title="Reset zoom"
+                    >↺</button>
+                  </div>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -1559,7 +1580,7 @@ export default function App() {
           <div className="flex-1 w-full h-full relative bg-black overflow-hidden" ref={graphContainerRef}>
             {activeTab === 'graph' && showProcessTree && (
               <div className="flex-1 overflow-y-auto p-4 bg-black custom-scrollbar h-full">
-                <div className="font-mono text-[10px] space-y-0.5">
+                <div className="font-mono space-y-0.5" style={{ fontSize: `${10 * treeScale}px` }}>
                   {(() => {
                     const nodes = filteredGraphData.nodes.filter(n => n.type === 'Process' && !blastHiddenRef.current.nodeIds.has(n.id));
                     const links = filteredGraphData.links.filter(l => {
@@ -1607,7 +1628,7 @@ export default function App() {
                         <div key={node.id}>
                           <div
                             className={`flex items-center gap-2 py-0.5 px-2 rounded cursor-pointer hover:bg-[#161b22] ${selectedNode?.id === node.id ? 'bg-[#161b22] border border-green-500/30' : ''}`}
-                            style={{ paddingLeft: `${depth * 16 + 8}px` }}
+                            style={{ paddingLeft: `${(depth * 16 + 8) * treeScale}px` }}
                             onClick={() => { setSelectedNode(node); updateHighlights(node); loadAnnotation(node.pid); loadEnrichment(node); }}
                           >
                             <span style={{ color }} className="select-none">{depth > 0 ? '└─' : '●'}</span>
@@ -2121,7 +2142,7 @@ export default function App() {
                           <Archive size={14} className="text-gray-500" /> {c.dump_id}
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 text-[10px] font-mono uppercase tracking-widest ml-2">
+                      <div className="grid grid-cols-3 gap-2 text-[10px] font-mono uppercase tracking-widest ml-2">
                         <div className="bg-[#000000] p-3 rounded border border-[#30363d]">
                           <div className="text-gray-500">Entities Mapped</div>
                           <div className="text-blue-400 font-bold text-xl mt-1">{c.total_nodes || '?'}</div>
@@ -2129,6 +2150,18 @@ export default function App() {
                         <div className="bg-[#000000] p-3 rounded border border-[#30363d]">
                           <div className="text-gray-500">Threat Score</div>
                           <div className={`font-bold text-xl mt-1 ${(c.risk_score || 0) > 50 ? 'text-red-500' : 'text-green-400'}`}>{c.risk_score != null ? `${c.risk_score}%` : `${c.malicious_nodes} IOCs`}</div>
+                        </div>
+                        <div className="bg-[#000000] p-3 rounded border border-[#30363d]">
+                          <div className="text-gray-500">Dump Size</div>
+                          <div className="text-yellow-400 font-bold text-sm mt-1 leading-tight">
+                            {c.dump_size_bytes != null
+                              ? c.dump_size_bytes >= 1073741824
+                                ? `${(c.dump_size_bytes / 1073741824).toFixed(1)} GB`
+                                : c.dump_size_bytes >= 1048576
+                                  ? `${(c.dump_size_bytes / 1048576).toFixed(0)} MB`
+                                  : `${(c.dump_size_bytes / 1024).toFixed(0)} KB`
+                              : '—'}
+                          </div>
                         </div>
                       </div>
                       {c.classification && <div className="text-[9px] text-gray-500 mt-2 ml-2 truncate">{c.classification}</div>}
