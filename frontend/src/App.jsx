@@ -305,6 +305,13 @@ export default function App() {
     setGraphMode(prev => prev === 'all' ? 'threats' : 'all');
   };
 
+  // Reheat simulation when ticks slider changes
+  useEffect(() => {
+    if (graphRef.current && graphData.nodes.length > 0) {
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [physicsTicks]);
+
   const updateHighlights = useCallback((node) => {
     setHighlightNodes(new Set());
     setHighlightLinks(new Set());
@@ -1660,132 +1667,112 @@ export default function App() {
                   position: 'absolute',
                   ...(floatingPanelPos.x !== null
                     ? { left: floatingPanelPos.x, top: floatingPanelPos.y }
-                    : { right: 20, bottom: 90 }),
+                    : { right: 16, top: 16 }),
                   zIndex: 50,
                   width: floatingPanelSize.width,
-                  ...(floatingPanelSize.height ? { height: floatingPanelSize.height, overflowY: 'auto' } : {}),
+                  ...(floatingPanelSize.height ? { height: floatingPanelSize.height } : {}),
                   userSelect: 'none',
                   touchAction: 'none',
+                  overflow: floatingPanelSize.height ? 'hidden' : 'visible',
                 }}
-                className="bg-[#0a0c10]/96 backdrop-blur-md border border-[#30363d] rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.6)] overflow-hidden"
+                className="bg-[#0d1117]/95 backdrop-blur-md border border-[#30363d] rounded-lg shadow-[0_4px_24px_rgba(0,0,0,0.7)]"
                 onPointerMove={(e) => { handlePanelPointerMove(e); handleResizePointerMove(e); }}
                 onPointerUp={(e) => { handlePanelPointerUp(e); handleResizePointerUp(e); }}
               >
-                {/* ── Drag handle / header ── */}
+                {/* ── Header / drag handle ── */}
                 <div
-                  className="flex items-center justify-between px-4 py-2.5 bg-[#161b22] border-b border-[#30363d] cursor-grab active:cursor-grabbing select-none"
+                  className="flex items-center justify-between px-3 py-2 bg-[#161b22] border-b border-[#30363d] cursor-grab active:cursor-grabbing select-none rounded-t-lg"
                   onPointerDown={handlePanelPointerDown}
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
                     <div className="grid grid-cols-3 gap-[3px]">
-                      {[...Array(9)].map((_, i) => <div key={i} className="w-[3px] h-[3px] bg-gray-500 rounded-full opacity-60" />)}
+                      {[...Array(9)].map((_, i) => <div key={i} className="w-[3px] h-[3px] bg-gray-500 rounded-full opacity-50" />)}
                     </div>
-                    <span className="text-[10px] font-black uppercase tracking-[0.18em] text-gray-400">Graph Controls</span>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-gray-400">Graph Controls</span>
                   </div>
                   <button
                     onClick={e => { e.stopPropagation(); setHudCollapsed(c => !c); }}
-                    className="w-5 h-5 flex items-center justify-center rounded bg-[#0D1117] border border-[#30363d] text-gray-500 hover:text-white hover:border-gray-400 transition-colors text-xs font-bold"
+                    className="w-5 h-5 flex items-center justify-center rounded bg-[#0D1117] border border-[#30363d] text-gray-500 hover:text-white transition-colors text-[9px] font-bold"
                   >{hudCollapsed ? '▲' : '▼'}</button>
                 </div>
 
-                {/* ── Resize grip ── */}
-                <div
-                  onPointerDown={handleResizePointerDown}
-                  style={{ position: 'absolute', bottom: 0, right: 0, width: 18, height: 18, cursor: 'nwse-resize', zIndex: 10 }}
-                  className="flex items-end justify-end p-1"
-                >
-                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                    <path d="M9 1L1 9M9 5L5 9M9 9" stroke="#555" strokeWidth="1.5" strokeLinecap="round"/>
-                  </svg>
-                </div>
-
                 {!hudCollapsed && (
-                  <>
-                    {/* ── Status strip ── */}
-                    <div className="flex items-center justify-between gap-2 px-4 py-2 bg-[#0D1117]/70 border-b border-[#30363d]/60">
-                      <span className="text-[10px] font-mono text-gray-400">
+                  <div className={floatingPanelSize.height ? 'overflow-y-auto' : ''} style={floatingPanelSize.height ? { maxHeight: floatingPanelSize.height - 36 } : {}}>
+                    {/* ── Stats row ── */}
+                    <div className="flex items-center justify-between px-3 py-2 border-b border-[#30363d]/50">
+                      <span className="text-[10px] font-mono">
                         <span className="text-blue-400 font-bold">{filteredGraphData.nodes.filter(n => !blastHiddenRef.current.nodeIds.has(n.id)).length}</span>
                         <span className="text-gray-600">/{graphData.nodes.length} nodes</span>
                       </span>
                       {verdict ? (
-                        <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded ${verdict.risk_score > 80 ? 'text-red-400 bg-red-900/30 border border-red-900/50' : verdict.risk_score > 40 ? 'text-yellow-400 bg-yellow-900/30 border border-yellow-900/50' : 'text-green-400 bg-green-900/30 border border-green-900/50'}`}>
+                        <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${verdict.risk_score > 80 ? 'text-red-400 bg-red-900/20 border-red-900/40' : verdict.risk_score > 40 ? 'text-yellow-400 bg-yellow-900/20 border-yellow-900/40' : 'text-green-400 bg-green-900/20 border-green-900/40'}`}>
                           Lucy {verdict.risk_score}%
                         </span>
                       ) : (
-                        <span className="text-[10px] text-gray-600 uppercase tracking-wider">Lucy Standby</span>
+                        <span className="text-[10px] text-gray-600">Lucy Standby</span>
                       )}
                     </div>
 
-                    {/* ── Graph Mode selector ── */}
-                    <div className="px-4 pt-3 pb-2">
-                      <p className="text-[9px] text-gray-600 uppercase tracking-[0.15em] font-bold mb-2">Graph Mode</p>
-                      <div className="flex gap-2">
+                    {/* ── Graph Mode ── */}
+                    <div className="px-3 py-2.5 border-b border-[#30363d]/50">
+                      <p className="text-[9px] text-gray-600 uppercase tracking-widest mb-2">Graph Mode</p>
+                      <div className="flex gap-1.5">
                         <button
                           onClick={() => { if (graphMode !== 'all') toggleGraphMode(); }}
-                          className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wider border transition-all ${graphMode === 'all' ? 'bg-blue-600/20 border-blue-500/60 text-blue-400' : 'bg-[#0D1117] border-[#30363d] text-gray-500 hover:text-gray-300 hover:border-gray-500'}`}
+                          className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wide border transition-all ${graphMode === 'all' ? 'bg-blue-600/20 border-blue-500/50 text-blue-400' : 'bg-[#0D1117] border-[#30363d] text-gray-500 hover:text-gray-300'}`}
                         >All Nodes</button>
                         <button
                           onClick={() => { if (graphMode === 'all') toggleGraphMode(); }}
-                          className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wider border transition-all ${graphMode !== 'all' ? 'bg-red-600/20 border-red-500/60 text-red-400' : 'bg-[#0D1117] border-[#30363d] text-gray-500 hover:text-gray-300 hover:border-gray-500'}`}
+                          className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wide border transition-all ${graphMode !== 'all' ? 'bg-red-600/20 border-red-500/50 text-red-400' : 'bg-[#0D1117] border-[#30363d] text-gray-500 hover:text-gray-300'}`}
                         >Threats Only</button>
                       </div>
                     </div>
 
-                    <div className="border-t border-[#30363d]/60 mx-4" />
-
-                    {/* ── Controls ── */}
-                    <div className="px-4 py-3 space-y-3 font-mono">
-
-                      {/* Physics Ticks */}
-                      <div className="flex items-center gap-3">
-                        <span className="text-[10px] text-gray-500 uppercase tracking-wider shrink-0 w-16">Ticks</span>
-                        <input type="range" className="flex-1 accent-green-500" style={{ height: 4 }} min="1" max="100" value={physicsTicks} onChange={e => setPhysicsTicks(parseInt(e.target.value))} />
-                        <span className="text-[10px] text-green-400 font-bold w-6 text-right">{physicsTicks}</span>
+                    {/* ── Physics Ticks ── */}
+                    <div className="px-3 py-2.5 border-b border-[#30363d]/50">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[9px] text-gray-600 uppercase tracking-widest">Physics Ticks</span>
+                        <span className="text-[10px] text-green-400 font-bold">{physicsTicks}</span>
                       </div>
+                      <input type="range" className="w-full accent-green-500" min="1" max="100" value={physicsTicks} onChange={e => setPhysicsTicks(parseInt(e.target.value))} />
+                    </div>
 
-                      {/* Blast Radius */}
+                    {/* ── Tree View ── */}
+                    <div className="px-3 py-2.5 border-b border-[#30363d]/50">
                       <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-[10px] text-gray-400 uppercase tracking-wider">Blast Radius</p>
-                          <p className="text-[9px] text-gray-600 mt-0.5">Focus on selected node</p>
-                        </div>
+                        <span className="text-[10px] text-gray-400 uppercase tracking-wide">Tree View</span>
                         <div
-                          className={`w-10 h-5 rounded-full flex items-center p-0.5 cursor-pointer transition-all shrink-0 ${graphMode === 'threats' ? 'bg-red-500 justify-end shadow-[0_0_8px_rgba(239,68,68,0.4)]' : 'bg-[#30363d] justify-start'}`}
-                          onClick={toggleGraphMode}
-                        >
-                          <div className="w-4 h-4 bg-white rounded-full shadow-md" />
-                        </div>
-                      </div>
-
-                      {/* Tree View */}
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-[10px] text-gray-400 uppercase tracking-wider">Tree View</p>
-                          <p className="text-[9px] text-gray-600 mt-0.5">Indented spawn chain</p>
-                        </div>
-                        <div
-                          className={`w-10 h-5 rounded-full flex items-center p-0.5 cursor-pointer transition-all shrink-0 ${showProcessTree ? 'bg-green-500 justify-end shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'bg-[#30363d] justify-start'}`}
+                          className={`w-9 h-5 rounded-full flex items-center p-0.5 cursor-pointer transition-all ${showProcessTree ? 'bg-green-500 justify-end' : 'bg-[#30363d] justify-start'}`}
                           onClick={() => setShowProcessTree(p => !p)}
                         >
-                          <div className="w-4 h-4 bg-white rounded-full shadow-md" />
+                          <div className="w-4 h-4 bg-white rounded-full shadow" />
                         </div>
                       </div>
-
-                      {/* Tree Zoom — only when tree is on */}
                       {showProcessTree && (
-                        <div className="flex items-center justify-between pl-1 border-l-2 border-green-500/30">
-                          <span className="text-[10px] text-gray-500 uppercase tracking-wider">Tree Zoom</span>
-                          <div className="flex items-center gap-1.5">
-                            <button onClick={() => setTreeScale(s => Math.max(s - 0.15, 0.4))} className="w-6 h-6 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 font-bold transition-colors">−</button>
-                            <span className="text-[10px] text-green-400 font-bold w-10 text-center">{Math.round(treeScale * 100)}%</span>
-                            <button onClick={() => setTreeScale(s => Math.min(s + 0.15, 2.5))} className="w-6 h-6 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 font-bold transition-colors">+</button>
+                        <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-[#30363d]/40">
+                          <span className="text-[9px] text-gray-600 uppercase tracking-widest">Zoom</span>
+                          <div className="flex items-center gap-1">
+                            <button onClick={() => setTreeScale(s => Math.max(s - 0.15, 0.4))} className="w-6 h-6 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 font-bold transition-colors text-sm">−</button>
+                            <span className="text-[10px] text-green-400 font-bold w-9 text-center">{Math.round(treeScale * 100)}%</span>
+                            <button onClick={() => setTreeScale(s => Math.min(s + 0.15, 2.5))} className="w-6 h-6 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 font-bold transition-colors text-sm">+</button>
                             <button onClick={() => setTreeScale(1)} className="text-[9px] px-1.5 h-6 bg-[#0D1117] border border-[#30363d] rounded text-gray-600 hover:text-white transition-colors font-bold">↺</button>
                           </div>
                         </div>
                       )}
                     </div>
-                  </>
+                  </div>
                 )}
+
+                {/* ── Resize grip ── */}
+                <div
+                  onPointerDown={handleResizePointerDown}
+                  style={{ position: 'absolute', bottom: 0, right: 0, width: 16, height: 16, cursor: 'nwse-resize', zIndex: 10 }}
+                  className="flex items-end justify-end p-1"
+                >
+                  <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
+                    <path d="M7 1L1 7M7 4L4 7" stroke="#444" strokeWidth="1.5" strokeLinecap="round"/>
+                  </svg>
+                </div>
               </div>
             )}
 
@@ -1816,6 +1803,7 @@ export default function App() {
                   nodeRelSize={7}
                   warmupTicks={0}
                   d3AlphaMin={0}
+                  d3AlphaDecay={0.02 + (1 - physicsTicks / 100) * 0.08}
                   cooldownTime={Infinity}
                   nodeVisibility={fgNodeVisibility}
                   linkVisibility={fgLinkVisibility}
