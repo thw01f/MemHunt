@@ -349,7 +349,8 @@ export default function App() {
     switch (n.forensicRole) {
       case 'ROOT': return '#1dfd60';
       case 'INTERMEDIATE': return '#6366f1';
-      case 'LEAF': return '#94a3b8';
+      case 'LEAF': return '#7dd3fc';
+      case 'STANDALONE': return '#fbbf24';
       default: return '#d1d5db';
     }
   }, [highlightNodes]);
@@ -391,6 +392,7 @@ export default function App() {
     else if (node.forensicRole === 'ROOT') nodeColor = `rgba(74, 222, 128, ${opacity})`;       // mint-green
     else if (node.forensicRole === 'INTERMEDIATE') nodeColor = `rgba(129, 140, 248, ${opacity})`; // soft-indigo
     else if (node.forensicRole === 'LEAF') nodeColor = `rgba(125, 211, 252, ${opacity})`;      // sky-blue
+    else if (node.forensicRole === 'STANDALONE') nodeColor = `rgba(251, 191, 36, ${opacity})`; // amber — orphan/no-parent-in-dump
     else nodeColor = `rgba(156, 163, 175, ${opacity})`;
     if ((isThreat || isHighlighted) && !isDimmed) {
       ctx.beginPath();
