@@ -403,10 +403,22 @@ export default function App() {
 
   const fgOnEngineStop = useCallback(() => {
     if (!graphRef.current) return;
+    // Save current positions to cache
     graphRef.current.graphData().nodes.forEach(n => {
       if (n.x !== undefined && n.y !== undefined)
         nodePositionCache.current[n.id] = { x: n.x, y: n.y };
     });
+    // d3AlphaMin={0} should prevent this from firing, but if it does,
+    // pin all nodes and reheat so the canvas gets one final repaint.
+    try {
+      const liveNodes = graphRef.current.graphData().nodes;
+      liveNodes.forEach(n => { if (n.x != null) { n.fx = n.x; n.fy = n.y; } });
+      graphRef.current.d3ReheatSimulation();
+      setTimeout(() => {
+        if (!graphRef.current) return;
+        graphRef.current.graphData().nodes.forEach(n => { delete n.fx; delete n.fy; });
+      }, 500);
+    } catch {}
   }, []);
 
   const loadAnnotation = async (pid) => {
@@ -1585,6 +1597,7 @@ export default function App() {
                   height={graphDimensions.height}
                   nodeRelSize={7}
                   warmupTicks={0}
+                  d3AlphaMin={0}
                   nodeVisibility={fgNodeVisibility}
                   linkVisibility={fgLinkVisibility}
                   nodeColor={fgNodeColor}
