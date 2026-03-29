@@ -190,8 +190,12 @@ export default function App() {
   // Blast-radius hidden IDs live in a ref so they update without touching filteredGraphData.
   // This avoids restarting the d3 simulation on every toggle (which was blanking the canvas).
   const blastHiddenRef = useRef({ nodeIds: new Set(), linkSrcTgts: new Set() });
+  const prevGraphModeRef = useRef(graphMode);
 
   useEffect(() => {
+    const graphModeChanged = prevGraphModeRef.current !== graphMode;
+    prevGraphModeRef.current = graphMode;
+
     if (graphMode === 'all') {
       blastHiddenRef.current = { nodeIds: new Set(), linkSrcTgts: new Set() };
     } else {
@@ -212,7 +216,9 @@ export default function App() {
         linkSrcTgts: new Set(),
       };
     }
-    // After updating the ref, force a single repaint by pinning nodes and reheating
+    // Only force a repaint when the MODE changes (not when data changes — the
+    // new data load naturally restarts the simulation and repaints the canvas).
+    if (!graphModeChanged) return;
     setTimeout(() => {
       if (!graphRef.current) return;
       try {
@@ -792,13 +798,17 @@ export default function App() {
 
   const loadHistoricalCase = async (dumpId) => {
     setShowCasesModal(false);
-    setBooting(true);
+    // Do NOT set booting=true — that unmounts ForceGraph2D (blanks canvas on remount).
+    // Keep the graph component mounted throughout; just swap the data.
     setFile(new File([], dumpId));
     dumpIdRef.current = dumpId;
+    setStatus("Restoring case...");
     addLog(`[System] Re-attaching to historical Neo4j telemetry for: ${dumpId}...`);
 
     try {
       const graphRes = await axios.get(`${API_URL}/api/v1/graph/${dumpId}`);
+      // Clear position cache so the new graph lays out fresh
+      nodePositionCache.current = {};
       setGraphData(graphRes.data);
 
       const timeRes = await axios.get(`${API_URL}/api/v1/timeline/${dumpId}`);
@@ -812,13 +822,11 @@ export default function App() {
       setStatus("Analysis Complete");
       setVerdict({ classification: "HISTORICAL RESTORE: Analysis Cached", risk_score: 0, anomalies: [], mitre_attck: [] });
       addLog(`[System] Graph topology and timelines re-linked. Restored ${graphRes.data.nodes.length} nodes successfully.`);
-
       setOsDetails("CACHED STATE RECOVERED");
-      setTimeout(() => setBooting(false), 800);
     } catch (err) {
       console.error(err);
       addLog(`[Error] Failed to fetch graph objects for ${dumpId}.`);
-      setBooting(false);
+      setStatus("Restore failed");
     }
   };
 
