@@ -609,6 +609,40 @@ export default function App() {
   const [auditOpen, setAuditOpen] = useState(false);
   const [showProcessTree, setShowProcessTree] = useState(false);
   const [treeScale, setTreeScale] = useState(1);
+  const [floatingPanelPos, setFloatingPanelPos] = useState({ x: null, y: null });
+  const floatingPanelRef = useRef(null);
+  const floatingDragRef = useRef({ dragging: false, startX: 0, startY: 0, panelX: 0, panelY: 0 });
+
+  const handlePanelPointerDown = (e) => {
+    e.preventDefault();
+    const panel = floatingPanelRef.current;
+    const container = graphContainerRef.current;
+    if (!panel || !container) return;
+    const pr = panel.getBoundingClientRect();
+    const cr = container.getBoundingClientRect();
+    floatingDragRef.current = {
+      dragging: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      panelX: pr.left - cr.left,
+      panelY: pr.top - cr.top,
+    };
+    panel.setPointerCapture(e.pointerId);
+  };
+  const handlePanelPointerMove = (e) => {
+    if (!floatingDragRef.current.dragging) return;
+    const d = floatingDragRef.current;
+    const container = graphContainerRef.current;
+    const panel = floatingPanelRef.current;
+    if (!container || !panel) return;
+    const cr = container.getBoundingClientRect();
+    let nx = d.panelX + (e.clientX - d.startX);
+    let ny = d.panelY + (e.clientY - d.startY);
+    nx = Math.max(0, Math.min(nx, cr.width - panel.offsetWidth));
+    ny = Math.max(0, Math.min(ny, cr.height - panel.offsetHeight));
+    setFloatingPanelPos({ x: nx, y: ny });
+  };
+  const handlePanelPointerUp = () => { floatingDragRef.current.dragging = false; };
   const [reportLoading, setReportLoading] = useState(false);
 
   // WebSocket for Real-time Forensic Logs
@@ -1499,49 +1533,7 @@ export default function App() {
               <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'vad' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('vad')}>VAD Heatmap</button>
               <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'attack' ? 'border-orange-500 text-orange-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('attack')}>ATT&CK Matrix</button>
             </div>
-            <div className="flex items-center justify-center gap-4 flex-1 px-8 hidden xl:flex">
-              <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
-                Physics Ticks <input type="range" className="w-20 accent-green-500" min="1" max="100" value={physicsTicks} onChange={(e) => setPhysicsTicks(parseInt(e.target.value))} />
-              </div>
-              <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
-                Blast Radius Mode
-                <div
-                  className={`w-8 h-4 rounded-full flex items-center p-1 cursor-pointer transition-colors ${graphMode === 'threats' ? 'bg-red-500 justify-end' : 'bg-[#30363d] justify-start'}`}
-                  onClick={toggleGraphMode}
-                >
-                  <div className="w-3 h-3 bg-white rounded-full shadow-md"></div>
-                </div>
-              </div>
-              <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
-                Tree View
-                <div
-                  className={`w-8 h-4 rounded-full flex items-center p-1 cursor-pointer transition-colors ${showProcessTree ? 'bg-green-500 justify-end' : 'bg-[#30363d] justify-start'}`}
-                  onClick={() => setShowProcessTree(!showProcessTree)}
-                >
-                  <div className="w-3 h-3 bg-white rounded-full shadow-md"></div>
-                </div>
-                {showProcessTree && (
-                  <div className="flex items-center gap-1 ml-1">
-                    <button
-                      onClick={() => setTreeScale(s => Math.min(s + 0.15, 2.5))}
-                      className="w-5 h-5 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-white hover:border-green-500 transition-colors text-xs font-bold"
-                      title="Zoom In"
-                    >+</button>
-                    <span className="text-[9px] text-gray-600 w-7 text-center">{Math.round(treeScale * 100)}%</span>
-                    <button
-                      onClick={() => setTreeScale(s => Math.max(s - 0.15, 0.4))}
-                      className="w-5 h-5 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-white hover:border-green-500 transition-colors text-xs font-bold"
-                      title="Zoom Out"
-                    >−</button>
-                    <button
-                      onClick={() => setTreeScale(1)}
-                      className="text-[8px] px-1.5 h-5 bg-[#0D1117] border border-[#30363d] rounded text-gray-600 hover:text-white hover:border-green-500 transition-colors font-bold"
-                      title="Reset zoom"
-                    >↺</button>
-                  </div>
-                )}
-              </div>
-            </div>
+            <div className="flex-1" />
             <div className="flex items-center gap-3">
               {activeTab === 'graph' && graphData.nodes.length > 0 && (
                 <div className="flex items-center gap-1 bg-[#0D1117] border border-[#30363d] rounded px-2 py-1">
@@ -1556,22 +1548,10 @@ export default function App() {
                   {graphSearch && <button onClick={() => setGraphSearch('')} className="text-gray-600 hover:text-gray-400"><X size={10} /></button>}
                 </div>
               )}
-              {graphData.nodes.length > 0 && (
-                <span className="text-[10px] text-gray-600 font-mono hidden xl:block">
-                  {filteredGraphData.nodes.filter(n => !blastHiddenRef.current.nodeIds.has(n.id)).length}/{graphData.nodes.length} nodes
-                </span>
-              )}
               {hiddenProcs.length > 0 && (
                 <span className="text-[10px] px-2 py-1 rounded border border-yellow-500/50 bg-yellow-900/20 text-yellow-400 font-bold animate-pulse">
                   ⚠ {hiddenProcs.length} HIDDEN
                 </span>
-              )}
-              {verdict ? (
-                <span className={`text-[11px] px-3 py-1 rounded border font-bold uppercase tracking-wider ${verdict.risk_score > 80 ? 'text-red-400 bg-red-900/20 border-red-900/50 shadow-[0_0_10px_rgba(248,113,113,0.3)]' : 'text-green-400 bg-green-900/20 border-green-900/50'}`}>
-                  Lucy AI: {verdict.risk_score}% Threat
-                </span>
-              ) : (
-                <span className="text-[10px] uppercase text-gray-500 bg-[#0D1117] px-2 py-1 rounded border border-[#30363d]">Lucy AI Engine Standby</span>
               )}
             </div>
           </div>
@@ -1647,6 +1627,92 @@ export default function App() {
                 </div>
               </div>
             )}
+            {/* ── Floating HUD Panel ─────────────────────────────────────── */}
+            {activeTab === 'graph' && (
+              <div
+                ref={floatingPanelRef}
+                style={{
+                  position: 'absolute',
+                  ...(floatingPanelPos.x !== null
+                    ? { left: floatingPanelPos.x, top: floatingPanelPos.y }
+                    : { right: 16, bottom: 80 }),
+                  zIndex: 50,
+                  width: 210,
+                  userSelect: 'none',
+                  touchAction: 'none',
+                }}
+                className="bg-[#0D1117]/95 backdrop-blur-sm border border-[#30363d] rounded-lg shadow-2xl overflow-hidden"
+                onPointerMove={handlePanelPointerMove}
+                onPointerUp={handlePanelPointerUp}
+              >
+                {/* Drag handle */}
+                <div
+                  className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border-b border-[#30363d] cursor-grab active:cursor-grabbing select-none"
+                  onPointerDown={handlePanelPointerDown}
+                >
+                  <div className="grid grid-cols-3 gap-0.5 opacity-50">
+                    {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 bg-gray-500 rounded-full" />)}
+                  </div>
+                  <span className="text-[9px] font-black uppercase tracking-[0.15em] text-gray-500">Graph Controls</span>
+                </div>
+                {/* Controls body */}
+                <div className="px-3 py-2.5 space-y-2.5 font-mono">
+                  {/* Physics Ticks */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9px] text-gray-500 uppercase tracking-wider shrink-0">Ticks</span>
+                    <input type="range" className="flex-1 accent-green-500 h-1" min="1" max="100" value={physicsTicks} onChange={e => setPhysicsTicks(parseInt(e.target.value))} />
+                    <span className="text-[9px] text-gray-600 w-5 text-right">{physicsTicks}</span>
+                  </div>
+                  {/* Blast Radius Mode */}
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] text-gray-500 uppercase tracking-wider">Blast Radius</span>
+                    <div
+                      className={`w-8 h-4 rounded-full flex items-center p-0.5 cursor-pointer transition-colors shrink-0 ${graphMode === 'threats' ? 'bg-red-500 justify-end' : 'bg-[#30363d] justify-start'}`}
+                      onClick={toggleGraphMode}
+                    >
+                      <div className="w-3 h-3 bg-white rounded-full shadow-md" />
+                    </div>
+                  </div>
+                  {/* Tree View */}
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] text-gray-500 uppercase tracking-wider">Tree View</span>
+                    <div
+                      className={`w-8 h-4 rounded-full flex items-center p-0.5 cursor-pointer transition-colors shrink-0 ${showProcessTree ? 'bg-green-500 justify-end' : 'bg-[#30363d] justify-start'}`}
+                      onClick={() => setShowProcessTree(p => !p)}
+                    >
+                      <div className="w-3 h-3 bg-white rounded-full shadow-md" />
+                    </div>
+                  </div>
+                  {/* Tree zoom — visible only when tree is on */}
+                  {showProcessTree && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] text-gray-500 uppercase tracking-wider">Zoom</span>
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => setTreeScale(s => Math.max(s - 0.15, 0.4))} className="w-4 h-4 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 text-xs font-bold transition-colors">−</button>
+                        <span className="text-[9px] text-green-400 w-8 text-center">{Math.round(treeScale * 100)}%</span>
+                        <button onClick={() => setTreeScale(s => Math.min(s + 0.15, 2.5))} className="w-4 h-4 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 text-xs font-bold transition-colors">+</button>
+                        <button onClick={() => setTreeScale(1)} className="text-[8px] px-1 h-4 bg-[#0D1117] border border-[#30363d] rounded text-gray-600 hover:text-white transition-colors font-bold">↺</button>
+                      </div>
+                    </div>
+                  )}
+                  {/* Divider */}
+                  <div className="border-t border-[#30363d]" />
+                  {/* Node count */}
+                  <div className="text-[9px] text-gray-600 font-mono">
+                    {filteredGraphData.nodes.filter(n => !blastHiddenRef.current.nodeIds.has(n.id)).length}/{graphData.nodes.length} nodes
+                  </div>
+                  {/* Lucy AI verdict */}
+                  {verdict ? (
+                    <div className={`text-[9px] font-bold uppercase tracking-wider ${verdict.risk_score > 80 ? 'text-red-400' : verdict.risk_score > 40 ? 'text-yellow-400' : 'text-green-400'}`}>
+                      Lucy AI: {verdict.risk_score}% Threat
+                    </div>
+                  ) : (
+                    <div className="text-[9px] text-gray-600 uppercase tracking-wider">Lucy AI Standby</div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* ForceGraph stays mounted always. opacity:0 (not visibility:hidden) keeps the canvas
                 composited by the browser so Chrome never pauses the rAF loop — visibility:hidden
                 causes Chrome to suspend canvas rendering, blanking it when re-shown. */}
