@@ -234,7 +234,17 @@ export default function App() {
   }, [graphMode, graphData]);
 
   // ── Graph Filtering Logic (search only — blast radius handled via ref above) ──
+  const prevGraphDataRef2 = useRef(graphData);
   useEffect(() => {
+    // Release any stale fx/fy pins when the base data changes (not search changes),
+    // so the new graph lays out freely after a case switch or new analysis.
+    if (prevGraphDataRef2.current !== graphData) {
+      prevGraphDataRef2.current = graphData;
+      if (graphRef.current) {
+        try { graphRef.current.graphData().nodes.forEach(n => { delete n.fx; delete n.fy; }); } catch {}
+      }
+    }
+
     const nodes = graphData.nodes;
     const links = graphData.links;
 
@@ -414,16 +424,13 @@ export default function App() {
       if (n.x !== undefined && n.y !== undefined)
         nodePositionCache.current[n.id] = { x: n.x, y: n.y };
     });
-    // d3AlphaMin={0} should prevent this from firing, but if it does,
-    // pin all nodes and reheat so the canvas gets one final repaint.
+    // cooldownTime={Infinity} + d3AlphaMin={0} should prevent this from ever
+    // firing. If it does anyway, pin nodes and reheat to keep canvas alive.
     try {
       const liveNodes = graphRef.current.graphData().nodes;
       liveNodes.forEach(n => { if (n.x != null) { n.fx = n.x; n.fy = n.y; } });
       graphRef.current.d3ReheatSimulation();
-      setTimeout(() => {
-        if (!graphRef.current) return;
-        graphRef.current.graphData().nodes.forEach(n => { delete n.fx; delete n.fy; });
-      }, 500);
+      // Nodes stay pinned — no unpin, so no scatter. Pins clear on next data load.
     } catch {}
   }, []);
 
@@ -1606,6 +1613,7 @@ export default function App() {
                   nodeRelSize={7}
                   warmupTicks={0}
                   d3AlphaMin={0}
+                  cooldownTime={Infinity}
                   nodeVisibility={fgNodeVisibility}
                   linkVisibility={fgLinkVisibility}
                   nodeColor={fgNodeColor}
