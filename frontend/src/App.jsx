@@ -1529,10 +1529,10 @@ export default function App() {
         <div className="flex-1 flex flex-col relative overflow-hidden min-w-[380px]">
           <div className="h-16 border-b border-[#30363d] bg-[#161B22] flex items-center px-4 justify-between z-10 shrink-0">
             <div className="flex gap-2">
-              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'graph' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('graph')}>Topology Graph</button>
-              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'timeline' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('timeline')}>Super-Timeline</button>
-              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'vad' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('vad')}>VAD Heatmap</button>
-              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'attack' ? 'border-orange-500 text-orange-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('attack')}>ATT&CK Matrix</button>
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'graph' ? 'border-green-500 text-green-500 bg-[#0D1117]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('graph')}>Topology Graph</button>
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'timeline' ? 'border-green-500 text-green-500 bg-[#0D1117]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('timeline')}>Super-Timeline</button>
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'vad' ? 'border-green-500 text-green-500 bg-[#0D1117]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('vad')}>VAD Heatmap</button>
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'attack' ? 'border-orange-500 text-orange-500 bg-[#0D1117]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('attack')}>ATT&CK Matrix</button>
             </div>
             <div className="flex-1" />
             <div className="flex items-center gap-3">
@@ -1558,9 +1558,9 @@ export default function App() {
           </div>
 
           {/* Force Graph 2D Render */}
-          <div className="flex-1 w-full h-full relative bg-black overflow-hidden" ref={graphContainerRef}>
+          <div className="flex-1 w-full h-full relative bg-[#0D1117] overflow-hidden" ref={graphContainerRef}>
             {activeTab === 'graph' && showProcessTree && (
-              <div className="flex-1 overflow-y-auto p-4 bg-black custom-scrollbar h-full">
+              <div className="flex-1 overflow-y-auto p-4 bg-[#0D1117] custom-scrollbar h-full">
                 <div className="font-mono space-y-0.5" style={{ fontSize: `${10 * treeScale}px` }}>
                   {(() => {
                     const nodes = filteredGraphData.nodes.filter(n => n.type === 'Process' && !blastHiddenRef.current.nodeIds.has(n.id));
@@ -1788,7 +1788,7 @@ export default function App() {
                   linkWidth={fgLinkWidth}
                   linkDirectionalParticles={fgLinkParticles}
                   linkDirectionalParticleWidth={1.5}
-                  backgroundColor="#000000"
+                  backgroundColor="#0D1117"
                   onNodeClick={handleNodeClick}
                   onBackgroundClick={fgOnBackgroundClick}
                   onNodeHover={handleNodeHover}
