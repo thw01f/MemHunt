@@ -1578,9 +1578,31 @@ export default function App() {
                       if (tgtNode) { childMap[src].push(tgtNode); hasParent.add(tgt); }
                     });
                     const roots = nodes.filter(n => !hasParent.has(n.id));
+                    const roleColor = (node) => {
+                      const score = node.score || 0;
+                      if (score > 75) return '#ff4b4b';
+                      const isParent = !!childMap[node.id]?.length;
+                      const hasPar   = hasParent.has(node.id);
+                      if (isParent && !hasPar) return '#4ade80';   // ROOT — mint-green
+                      if (isParent && hasPar)  return '#818cf8';   // INTERMEDIATE — soft-indigo
+                      if (!isParent && hasPar) return '#7dd3fc';   // LEAF — sky-blue
+                      return '#fbbf24';                            // STANDALONE — amber
+                    };
+                    const roleLabel = (node) => {
+                      const score = node.score || 0;
+                      if (score > 75) return null;
+                      const isParent = !!childMap[node.id]?.length;
+                      const hasPar   = hasParent.has(node.id);
+                      if (isParent && !hasPar) return null;
+                      if (isParent && hasPar)  return null;
+                      if (!isParent && hasPar) return null;
+                      return 'ORPHAN';  // STANDALONE — call out anomaly
+                    };
                     const renderNode = (node, depth = 0) => {
-                      const isMal = node.is_malicious || node.group === 3;
+                      const isMal = (node.score || 0) > 75;
                       const children = childMap[node.id] || [];
+                      const color = roleColor(node);
+                      const badge = roleLabel(node);
                       return (
                         <div key={node.id}>
                           <div
@@ -1588,10 +1610,11 @@ export default function App() {
                             style={{ paddingLeft: `${depth * 16 + 8}px` }}
                             onClick={() => { setSelectedNode(node); updateHighlights(node); loadAnnotation(node.pid); loadEnrichment(node); }}
                           >
-                            <span className="text-gray-600 select-none">{depth > 0 ? '└─' : '●'}</span>
-                            <span className={isMal ? 'text-red-400 font-bold' : 'text-gray-300'}>{node.name}</span>
+                            <span style={{ color }} className="select-none">{depth > 0 ? '└─' : '●'}</span>
+                            <span style={{ color }} className={isMal ? 'font-bold' : ''}>{node.name}</span>
                             <span className="text-gray-600">({node.pid})</span>
                             {isMal && <span className="text-[8px] text-red-400 bg-red-900/20 px-1 rounded">MALICIOUS</span>}
+                            {badge && <span className="text-[8px] px-1 rounded" style={{ color: '#fbbf24', background: 'rgba(251,191,36,0.1)' }}>{badge}</span>}
                             {node.score > 0 && <span className="text-[8px] text-gray-500">{node.score?.toFixed(1)}%</span>}
                           </div>
                           {children.map(c => renderNode(c, depth + 1))}
