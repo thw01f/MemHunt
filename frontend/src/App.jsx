@@ -357,7 +357,7 @@ export default function App() {
   const fgLinkColor = useCallback((l) => {
     const isHighlighted = highlightLinks.has(l);
     if (highlightLinks.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.1)';
-    return isHighlighted ? 'rgba(34, 197, 94, 0.8)' : 'rgba(150, 150, 150, 0.25)';
+    return isHighlighted ? 'rgba(34, 197, 94, 0.8)' : 'rgba(180, 180, 180, 0.42)';
   }, [highlightLinks]);
 
   const fgLinkWidth = useCallback((l) => highlightLinks.has(l) ? 3 : 1.2, [highlightLinks]);
@@ -375,8 +375,23 @@ export default function App() {
     const isSelected = selectedNode?.id === node.id;
     const isHighlighted = highlightNodes.has(node.id);
     const isDimmed = (highlightNodes.size > 0 && !isHighlighted) || node._dimmed;
-    const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
+    // Size by role: ROOT=7, INTERMEDIATE=6, LEAF=5, Network=5, unknown=5
+    let baseSize = 5;
+    if (isThreat) baseSize = 8;
+    else if (node.type === 'Network Socket') baseSize = 5;
+    else if (node.forensicRole === 'ROOT') baseSize = 7;
+    else if (node.forensicRole === 'INTERMEDIATE') baseSize = 6;
+    const size = baseSize * (isSelected ? 1.5 : 1);
     const opacity = isDimmed ? 0.35 : 1;
+    // Color by role
+    let nodeColor;
+    if (isThreat) nodeColor = `rgba(255, 75, 75, ${opacity})`;
+    else if (isHighlighted) nodeColor = `rgba(34, 197, 94, ${opacity})`;
+    else if (node.type === 'Network Socket') nodeColor = `rgba(167, 139, 250, ${opacity})`;
+    else if (node.forensicRole === 'ROOT') nodeColor = `rgba(74, 222, 128, ${opacity})`;       // mint-green
+    else if (node.forensicRole === 'INTERMEDIATE') nodeColor = `rgba(129, 140, 248, ${opacity})`; // soft-indigo
+    else if (node.forensicRole === 'LEAF') nodeColor = `rgba(125, 211, 252, ${opacity})`;      // sky-blue
+    else nodeColor = `rgba(156, 163, 175, ${opacity})`;
     if ((isThreat || isHighlighted) && !isDimmed) {
       ctx.beginPath();
       ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
@@ -385,7 +400,7 @@ export default function App() {
     }
     ctx.beginPath();
     ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
-    ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(34, 197, 94, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
+    ctx.fillStyle = nodeColor;
     ctx.fill();
     if (isSelected && !isDimmed) {
       ctx.strokeStyle = '#ffffff';
