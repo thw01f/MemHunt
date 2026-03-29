@@ -1558,7 +1558,8 @@ export default function App() {
           </div>
 
           {/* Force Graph 2D Render */}
-          <div className="flex-1 w-full h-full relative bg-[#0D1117] overflow-hidden" ref={graphContainerRef}>
+          <div className="flex-1 bg-[#161B22] p-3 overflow-hidden">
+          <div className="w-full h-full relative bg-[#0D1117] overflow-hidden rounded-lg border border-[#30363d]" ref={graphContainerRef}>
             {activeTab === 'graph' && showProcessTree && (
               <div className="flex-1 overflow-y-auto p-4 bg-[#0D1117] custom-scrollbar h-full">
                 <div className="font-mono space-y-0.5" style={{ fontSize: `${10 * treeScale}px` }}>
@@ -1886,9 +1887,10 @@ export default function App() {
             {/* Grid Overlay */}
             <div className="absolute inset-0 opacity-[0.08] pointer-events-none" style={{ backgroundImage: 'linear-gradient(#30363d 1px, transparent 1px), linear-gradient(90deg, #30363d 1px, transparent 1px)', backgroundSize: '40px 40px' }}></div>
           </div>
+          </div>
 
           {/* Zone 4: Terminal Logs */}
-          <div className="h-[230px] border-t border-[#30363d] bg-[#0D1117] p-2 flex flex-col z-10 shrink-0">
+          <div className="border-t border-[#30363d] bg-[#161B22] px-3 pb-3 flex flex-col z-10 shrink-0" style={{height: 230}}>
             <div className="text-xs text-gray-500 mb-2 flex items-center justify-between">
               <div className="flex items-center gap-2"><Terminal size={14} /> Live Extraction Logs</div>
               <div className="flex items-center gap-2 text-[10px]">
