@@ -116,10 +116,13 @@ async def startup_event():
 
 @app.post("/api/v1/auth/login")
 async def login(form_data: OAuth2PasswordRequestForm = Depends()):
-    """Issue a JWT for valid admin credentials."""
-    if form_data.username != ADMIN_USERNAME or not verify_password(form_data.password):
+    """Issue a JWT for valid credentials."""
+    from core.audit import log_event
+    role = verify_password(form_data.password)
+    if not role:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    token = create_access_token({"sub": form_data.username})
+    token = create_access_token({"sub": form_data.username, "role": role})
+    log_event(form_data.username, "login", "", f"role={role}")
     return {"access_token": token, "token_type": "bearer"}
 
 
@@ -330,6 +333,7 @@ async def get_cases(_: dict = Depends(verify_token)):
                 data = json.load(f)
             dump_id = data.get("dump_id", json_path.stem)
             verdict = data.get("verdict", {})
+            file_size_bytes = json_path.stat().st_size
             file_cases[dump_id] = {
                 "dump_id": dump_id,
                 "source": "file",
@@ -339,6 +343,7 @@ async def get_cases(_: dict = Depends(verify_token)):
                 "total_nodes": neo4j_cases.get(dump_id, {}).get("total_nodes", 0),
                 "malicious_nodes": neo4j_cases.get(dump_id, {}).get("malicious_nodes", 0),
                 "detected_os": data.get("detected_os", "unknown"),
+                "file_size_bytes": file_size_bytes,
             }
         except Exception:
             pass
@@ -674,3 +679,110 @@ async def import_stix(file: UploadFile = File(...), _: dict = Depends(verify_tok
 
     logger.info(f"STIX import complete: {nodes_created} nodes created for {dump_id}")
     return {"status": "ok", "dump_id": dump_id, "nodes_created": nodes_created}
+
+
+# ── Threat Intel Enrichment ────────────────────────────────────────────────
+from core.enrichment import enrich_ip, enrich_hash
+
+@app.get("/api/v1/enrich/ip/{ip}")
+async def get_ip_enrichment(ip: str, _: dict = Depends(verify_token)):
+    return await enrich_ip(ip)
+
+@app.get("/api/v1/enrich/hash/{file_hash}")
+async def get_hash_enrichment(file_hash: str, _: dict = Depends(verify_token)):
+    return await enrich_hash(file_hash)
+
+@app.get("/api/v1/geoip/{ip}")
+async def get_geoip(ip: str, _: dict = Depends(verify_token)):
+    from core.enrichment import geoip_lookup
+    return await geoip_lookup(ip)
+
+# ── Reports ────────────────────────────────────────────────────────────────
+from core.report import generate_pdf, generate_csv
+
+@app.get("/api/v1/report/{dump_id}")
+async def download_pdf_report(dump_id: str, _: dict = Depends(verify_token)):
+    graph = neo4j_conn.get_graph_data(dump_id)
+    cases = neo4j_conn.get_all_cases()
+    verdict = next(({"risk_score": c["malicious_nodes"] * 10,
+                     "classification": "MALICIOUS" if c["malicious_nodes"] > 0 else "CLEAN"}
+                    for c in cases if c["dump_id"] == dump_id), None)
+    # Try reading case file for real verdict
+    try:
+        case_file = workspace_path("cases") / f"{dump_id}.json"
+        if case_file.exists():
+            import json as _j
+            with open(case_file) as f:
+                cd = _j.load(f)
+            verdict = cd.get("verdict")
+    except Exception:
+        pass
+    pdf_bytes = generate_pdf(dump_id, graph, verdict)
+    if not pdf_bytes:
+        raise HTTPException(status_code=500, detail="PDF generation failed — is reportlab installed?")
+    from fastapi.responses import Response
+    return Response(content=pdf_bytes, media_type="application/pdf",
+                    headers={"Content-Disposition": f"attachment; filename=memhunt_{dump_id}.pdf"})
+
+@app.get("/api/v1/report/{dump_id}/csv")
+async def download_csv_report(dump_id: str, _: dict = Depends(verify_token)):
+    graph = neo4j_conn.get_graph_data(dump_id)
+    csv_str = generate_csv(dump_id, graph)
+    from fastapi.responses import Response
+    return Response(content=csv_str, media_type="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename=memhunt_{dump_id}_iocs.csv"})
+
+# ── Annotations ────────────────────────────────────────────────────────────
+@app.get("/api/v1/annotate/{dump_id}/{pid}")
+async def get_annotation(dump_id: str, pid: int, _: dict = Depends(verify_token)):
+    return neo4j_conn.get_annotation(dump_id, pid)
+
+@app.post("/api/v1/annotate/{dump_id}/{pid}")
+async def save_annotation(dump_id: str, pid: int,
+                           note: str = Form(""), tag: str = Form(""),
+                           payload: dict = Depends(verify_token)):
+    neo4j_conn.save_annotation(dump_id, pid, note, tag)
+    from core.audit import log_event
+    log_event(payload.get("username", "unknown"), "annotate", f"{dump_id}/{pid}", note[:80])
+    return {"ok": True}
+
+# ── MITRE ATT&CK Matrix ────────────────────────────────────────────────────
+@app.get("/api/v1/attack/{dump_id}")
+async def get_attack_matrix(dump_id: str, _: dict = Depends(verify_token)):
+    return neo4j_conn.get_attack_matrix(dump_id)
+
+# ── Hidden Process Detection ───────────────────────────────────────────────
+@app.get("/api/v1/hidden/{dump_id}")
+async def get_hidden_processes(dump_id: str, _: dict = Depends(verify_token)):
+    return neo4j_conn.get_hidden_processes(dump_id)
+
+# ── Dump Diff ──────────────────────────────────────────────────────────────
+@app.get("/api/v1/diff/{dump_id1}/{dump_id2}")
+async def diff_dumps(dump_id1: str, dump_id2: str, _: dict = Depends(verify_token)):
+    return neo4j_conn.get_diff(dump_id1, dump_id2)
+
+# ── Audit Trail ────────────────────────────────────────────────────────────
+@app.get("/api/v1/audit")
+async def get_audit_log(limit: int = 100, _: dict = Depends(verify_token)):
+    from core.audit import get_events
+    return get_events(limit)
+
+# ── Webhook Settings ───────────────────────────────────────────────────────
+@app.post("/api/v1/settings/webhook")
+async def set_webhook(url: str = Form(""), payload: dict = Depends(verify_token)):
+    import redis as _redis_mod
+    r = _redis_mod.Redis(host='redis', port=6379, db=2, decode_responses=True)
+    if url:
+        r.set("memhunt:webhook_url", url)
+    else:
+        r.delete("memhunt:webhook_url")
+    from core.audit import log_event
+    log_event(payload.get("username","unknown"), "set_webhook", url)
+    return {"ok": True, "url": url}
+
+@app.get("/api/v1/settings/webhook")
+async def get_webhook(_: dict = Depends(verify_token)):
+    import redis as _redis_mod
+    r = _redis_mod.Redis(host='redis', port=6379, db=2, decode_responses=True)
+    url = r.get("memhunt:webhook_url") or ""
+    return {"url": url}

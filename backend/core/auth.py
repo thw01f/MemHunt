@@ -21,14 +21,24 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))  # 8 h
 
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "memhunt_admin")
+ANALYST_PASSWORD = os.getenv("ANALYST_PASSWORD", "analyst_pass")
+VIEWER_PASSWORD = os.getenv("VIEWER_PASSWORD", "viewer_pass")
+
+ROLE_LEVELS = {"admin": 3, "analyst": 2, "viewer": 1}
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 
-def verify_password(plain: str) -> bool:
-    """Check plain password against env-configured admin password."""
-    return plain == ADMIN_PASSWORD
+def verify_password(plain: str) -> str | None:
+    """Check plain password against env-configured passwords. Returns the role or None."""
+    if plain == ADMIN_PASSWORD:
+        return "admin"
+    if plain == ANALYST_PASSWORD:
+        return "analyst"
+    if plain == VIEWER_PASSWORD:
+        return "viewer"
+    return None
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -50,6 +60,16 @@ def verify_token(token: str = Depends(oauth2_scheme)) -> dict:
         username: str = payload.get("sub")
         if username is None:
             raise credentials_exception
-        return {"username": username}
+        return {"username": username, "role": payload.get("role", "viewer")}
     except JWTError:
         raise credentials_exception
+
+
+def require_role(minimum: str):
+    def dep(token: str = Depends(oauth2_scheme)) -> dict:
+        payload = verify_token(token)  # reuse existing verify_token
+        role = payload.get("role", "viewer")
+        if ROLE_LEVELS.get(role, 0) < ROLE_LEVELS.get(minimum, 99):
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+        return payload
+    return dep

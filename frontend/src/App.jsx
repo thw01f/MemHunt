@@ -59,6 +59,8 @@ export default function App() {
 
   const yaraInputRef = useRef(null); // YARA textarea ref
   const [graphSearch, setGraphSearch] = useState(''); // Graph node search filter
+  const nodePositionCache = useRef({}); // Persist node x/y across filter/mode changes
+  const graphRef = useRef(null); // ForceGraph2D instance — used to snapshot positions before mode changes
   const [copiedFloss, setCopiedFloss] = useState(false); // Copy FLOSS feedback
   const [copiedYara, setCopiedYara] = useState(false); // Copy YARA result feedback
   const graphContainerRef = useRef(null); // Dynamic graph sizing
@@ -105,34 +107,27 @@ export default function App() {
   // Terminal auto-scroll on every new log
   useEffect(() => { terminalEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [logs]);
 
-  // ForceGraph dynamic resize
+  // ForceGraph dynamic resize — runs once; ResizeObserver handles all future changes
   useEffect(() => {
     const handleResize = () => {
-      if (graphContainerRef.current) {
-        setGraphDimensions({
-          width: graphContainerRef.current.offsetWidth,
-          height: graphContainerRef.current.offsetHeight
-        });
-      }
+      if (!graphContainerRef.current) return;
+      const w = graphContainerRef.current.offsetWidth;
+      const h = graphContainerRef.current.offsetHeight;
+      // Never set 0-dimension — that blanks the canvas permanently
+      if (w > 0 && h > 0) setGraphDimensions({ width: w, height: h });
     };
     window.addEventListener('resize', handleResize);
-    const ro = new ResizeObserver(() => {
-      if (graphContainerRef.current) handleResize();
-    });
-
+    const ro = new ResizeObserver(() => handleResize());
     if (graphContainerRef.current) {
       ro.observe(graphContainerRef.current);
-      // Staggered sync for absolute stabilization across flex re-calc
       handleResize();
-      setTimeout(handleResize, 50);
       setTimeout(handleResize, 150);
-      setTimeout(handleResize, 500);
     }
     return () => {
       window.removeEventListener('resize', handleResize);
       ro.disconnect();
     };
-  }, [activeTab]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Boot: Load workspace config + restore last session ──────────────
   useEffect(() => {
@@ -179,6 +174,11 @@ export default function App() {
         }
       } catch (e) { console.warn('Session fetch failed', e); }
 
+      try {
+        const wh = await axios.get(`${API_URL}/api/v1/settings/webhook`);
+        setWebhookUrl(wh.data.url || '');
+      } catch {}
+
       setTimeout(() => setBooting(false), 2500);
     };
     boot();
@@ -192,6 +192,8 @@ export default function App() {
     let nodes = graphData.nodes;
     let links = graphData.links;
 
+    // Blast radius: compute which nodes/links to hide — but keep ALL in d3 so positions are never lost
+    let blastHiddenIds = new Set();
     if (graphMode !== 'all') {
       const maliciousNodeIds = new Set(graphData.nodes.filter(n => n.group === 3).map(n => n.id));
       const neighborIds = new Set();
@@ -202,15 +204,10 @@ export default function App() {
         if (maliciousNodeIds.has(tid)) neighborIds.add(sid);
       });
       const visibleIds = new Set([...maliciousNodeIds, ...neighborIds]);
-      nodes = graphData.nodes.filter(n => visibleIds.has(n.id));
-      links = graphData.links.filter(l => {
-        const sid = typeof l.source === 'object' ? l.source.id : l.source;
-        const tid = typeof l.target === 'object' ? l.target.id : l.target;
-        return visibleIds.has(sid) && visibleIds.has(tid);
-      });
+      graphData.nodes.forEach(n => { if (!visibleIds.has(n.id)) blastHiddenIds.add(n.id); });
     }
 
-    // Role Differentiation Logic
+    // Role Differentiation Logic — use all links for accurate role assignment
     const spawnedIn = new Set();
     const spawnedOut = new Set();
     links.forEach(l => {
@@ -230,17 +227,30 @@ export default function App() {
       else if (!isParent && hasParent) role = 'LEAF';
       else if (n.type === 'Process') role = 'STANDALONE';
 
-      return { ...n, forensicRole: role };
+      const cached = nodePositionCache.current[n.id];
+      return {
+        ...n,
+        forensicRole: role,
+        _blastHidden: blastHiddenIds.has(n.id),
+        ...(cached ? { x: cached.x, y: cached.y } : {}),
+      };
     });
 
     // Search filter — highlight matching nodes, dim others
     let finalNodes = enrichedNodes;
-    let finalLinks = links;
+    let finalLinks = links.map(l => ({
+      ...l,
+      _blastHidden: (() => {
+        const sid = typeof l.source === 'object' ? l.source.id : l.source;
+        const tid = typeof l.target === 'object' ? l.target.id : l.target;
+        return blastHiddenIds.has(sid) || blastHiddenIds.has(tid);
+      })(),
+    }));
     if (graphSearch.trim()) {
       const q = graphSearch.trim().toLowerCase();
       const matchIds = new Set(enrichedNodes.filter(n => (n.name || '').toLowerCase().includes(q) || String(n.pid || '').includes(q)).map(n => n.id));
       finalNodes = enrichedNodes.map(n => ({ ...n, _dimmed: !matchIds.has(n.id) }));
-      finalLinks = links.map(l => {
+      finalLinks = finalLinks.map(l => {
         const sid = typeof l.source === 'object' ? l.source.id : l.source;
         const tid = typeof l.target === 'object' ? l.target.id : l.target;
         return { ...l, _dimmed: !matchIds.has(sid) && !matchIds.has(tid) };
@@ -249,6 +259,23 @@ export default function App() {
 
     setFilteredGraphData({ nodes: finalNodes, links: finalLinks });
   }, [graphData, graphMode, graphSearch]);
+
+  // Snapshot all current node positions from the live graph instance before any data change
+  const snapshotPositions = () => {
+    if (!graphRef.current) return;
+    try {
+      const liveData = graphRef.current.graphData();
+      (liveData?.nodes || []).forEach(n => {
+        if (n.x !== undefined && n.y !== undefined)
+          nodePositionCache.current[n.id] = { x: n.x, y: n.y };
+      });
+    } catch {}
+  };
+
+  const toggleGraphMode = () => {
+    snapshotPositions();
+    setGraphMode(prev => prev === 'all' ? 'threats' : 'all');
+  };
 
   const updateHighlights = useCallback((node) => {
     setHighlightNodes(new Set());
@@ -273,12 +300,121 @@ export default function App() {
     }
   }, [graphData]);
 
-  const handleNodeHover = (node) => {
+  const handleNodeHover = useCallback((node) => {
     setHoverNode(node || null);
     // updateHighlights removed as per user request (click-exclusive)
+  }, []);
+
+  // ── Memoised ForceGraph2D rendering callbacks ──────────────────────
+  // These MUST be stable refs. Recreating them on every parent render
+  // (e.g. from a WebSocket log message) causes force-graph to call
+  // _renderFrame() after the animation loop has stopped, clearing the
+  // canvas without repainting → blank graph.
+
+  const fgNodeColor = useCallback((n) => {
+    const isHighlighted = highlightNodes.has(n.id);
+    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.2)';
+    if (n.score > 75) return '#ff4b4b';
+    if (n.score > 40) return '#f0ad4e';
+    if (n.type === 'Network Socket') return '#bf7af0';
+    if (isHighlighted) return '#22c55e';
+    switch (n.forensicRole) {
+      case 'ROOT': return '#1dfd60';
+      case 'INTERMEDIATE': return '#6366f1';
+      case 'LEAF': return '#94a3b8';
+      default: return '#d1d5db';
+    }
+  }, [highlightNodes]);
+
+  const fgLinkColor = useCallback((l) => {
+    const isHighlighted = highlightLinks.has(l);
+    if (highlightLinks.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.1)';
+    return isHighlighted ? 'rgba(34, 197, 94, 0.8)' : 'rgba(150, 150, 150, 0.25)';
+  }, [highlightLinks]);
+
+  const fgLinkWidth = useCallback((l) => highlightLinks.has(l) ? 3 : 1.2, [highlightLinks]);
+  const fgLinkParticles = useCallback((l) => highlightLinks.has(l) ? 4 : 0, [highlightLinks]);
+  const fgNodeVisibility = useCallback((n) => !n._blastHidden, []);
+  const fgLinkVisibility = useCallback((l) => !l._blastHidden, []);
+
+  const fgNodeCanvasObject = useCallback((node, ctx, globalScale) => {
+    const score = node.score || 0;
+    const isThreat = score > 75;
+    const isSelected = selectedNode?.id === node.id;
+    const isHighlighted = highlightNodes.has(node.id);
+    const isDimmed = (highlightNodes.size > 0 && !isHighlighted) || node._dimmed;
+    const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
+    const opacity = isDimmed ? 0.35 : 1;
+    if ((isThreat || isHighlighted) && !isDimmed) {
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
+      ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(34, 197, 94, 0.1)';
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
+    ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(34, 197, 94, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
+    ctx.fill();
+    if (isSelected && !isDimmed) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2 / globalScale;
+      ctx.stroke();
+    }
+    if (!isDimmed || globalScale > 0.8) {
+      const label = `${node.name}${isSelected ? ` [PID: ${node.pid || '?'}]` : ''}`;
+      const fontSize = (isSelected ? 16 : 13) / globalScale;
+      ctx.font = `${isSelected ? '900 ' : 'bold '}${fontSize}px Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0,0,0,0.8)';
+      ctx.shadowBlur = 4;
+      const textOpacity = isDimmed ? 0.45 : 1;
+      ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${textOpacity})` : (isHighlighted ? `rgba(255, 255, 255, 1)` : `rgba(220, 220, 220, ${textOpacity})`);
+      ctx.fillText(label, node.x, node.y + size + (4 / globalScale));
+      ctx.shadowBlur = 0;
+    }
+  }, [selectedNode, highlightNodes]);
+
+  const fgOnBackgroundClick = useCallback(() => {
+    setSelectedNode(null);
+    updateHighlights(null);
+  }, [updateHighlights]);
+
+  const fgOnNodeDragEnd = useCallback((node) => {
+    nodePositionCache.current[node.id] = { x: node.x, y: node.y };
+    handleNodeHover(null);
+  }, [handleNodeHover]);
+
+  const fgOnEngineStop = useCallback(() => {
+    if (!graphRef.current) return;
+    graphRef.current.graphData().nodes.forEach(n => {
+      if (n.x !== undefined && n.y !== undefined)
+        nodePositionCache.current[n.id] = { x: n.x, y: n.y };
+    });
+  }, []);
+
+  const loadAnnotation = async (pid) => {
+    if (!dumpIdRef.current || !pid) return;
+    try {
+      const res = await axios.get(`${API_URL}/api/v1/annotate/${dumpIdRef.current}/${pid}`);
+      setAnnotation(res.data.note || '');
+      setAnnotationTag(res.data.tag || 'NONE');
+    } catch { setAnnotation(''); setAnnotationTag('NONE'); }
   };
 
-  const handleNodeClick = async (node) => {
+  const loadEnrichment = async (node) => {
+    if (node.type !== 'Network Socket') return;
+    setEnrichLoading(true);
+    setEnrichData(null);
+    try {
+      const ip = node.name;
+      const res = await axios.get(`${API_URL}/api/v1/enrich/ip/${ip}`);
+      setEnrichData(res.data);
+    } catch { setEnrichData(null); }
+    finally { setEnrichLoading(false); }
+  };
+
+  const handleNodeClick = useCallback(async (node) => {
     if (!node) return;
     setSelectedNode(node);
     updateHighlights(node);
@@ -288,6 +424,9 @@ export default function App() {
     addLog(`Selected node: ${node.id}. Fetching deep forensics...`);
     setHexViewOpen(false);
     setYaraResult(null);
+
+    loadAnnotation(node.pid);
+    loadEnrichment(node);
 
     if (dumpIdRef.current && node.pid) {
       try {
@@ -303,7 +442,8 @@ export default function App() {
         addLog("Warning: Could not enrich node with Neo4j backend data.");
       }
     }
-  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateHighlights]);
   const handleWorkspaceSave = async () => {
     if (workspaceDraft === workspaceDir) { setIsMenuOpen(false); return; }
     
@@ -391,6 +531,26 @@ export default function App() {
   const [explorerLoading, setExplorerLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+
+  // New feature state
+  const [attackMatrix, setAttackMatrix] = useState({});
+  const [hiddenProcs, setHiddenProcs] = useState([]);
+  const [enrichData, setEnrichData] = useState(null);
+  const [enrichLoading, setEnrichLoading] = useState(false);
+  const [annotation, setAnnotation] = useState('');
+  const [annotationTag, setAnnotationTag] = useState('NONE');
+  const [annotationSaving, setAnnotationSaving] = useState(false);
+  const [diffModal, setDiffModal] = useState(false);
+  const [diffDump1, setDiffDump1] = useState('');
+  const [diffDump2, setDiffDump2] = useState('');
+  const [diffResult, setDiffResult] = useState(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [webhookSaving, setWebhookSaving] = useState(false);
+  const [auditLog, setAuditLog] = useState([]);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [showProcessTree, setShowProcessTree] = useState(false);
+  const [reportLoading, setReportLoading] = useState(false);
 
   // WebSocket for Real-time Forensic Logs
   useEffect(() => {
@@ -528,6 +688,8 @@ export default function App() {
               const vadRes = await axios.get(`${API_URL}/api/v1/vad/${dumpIdRef.current}`);
               setVadBlocks(vadRes.data);
 
+              await loadAttackAndHidden(dumpIdRef.current);
+
               addLog(`Neo4j sync complete: loaded ${graphRes.data.nodes.length} nodes and ${graphRes.data.links.length} relationships.`);
 
               // Smart-Focus: Only switch to threats mode if malware nodes exist
@@ -616,6 +778,8 @@ export default function App() {
 
       const vadRes = await axios.get(`${API_URL}/api/v1/vad/${dumpId}`);
       setVadBlocks(vadRes.data);
+
+      await loadAttackAndHidden(dumpId);
 
       setStatus("Analysis Complete");
       setVerdict({ classification: "HISTORICAL RESTORE: Analysis Cached", risk_score: 0, anomalies: [], mitre_attck: [] });
@@ -724,6 +888,80 @@ export default function App() {
     } finally {
       setTimeout(() => setSymbolLoading(false), 3000);
     }
+  };
+
+  const saveAnnotation = async () => {
+    if (!selectedNode || !dumpIdRef.current) return;
+    setAnnotationSaving(true);
+    try {
+      const fd = new FormData();
+      fd.append('note', annotation);
+      fd.append('tag', annotationTag);
+      await axios.post(`${API_URL}/api/v1/annotate/${dumpIdRef.current}/${selectedNode.pid}`, fd);
+      addLog(`Annotation saved for PID ${selectedNode.pid}`);
+    } catch (e) { addLog(`ERROR: Failed to save annotation`); }
+    finally { setAnnotationSaving(false); }
+  };
+
+  const handleDiff = async () => {
+    if (!diffDump1 || !diffDump2) return;
+    setDiffLoading(true);
+    try {
+      const res = await axios.get(`${API_URL}/api/v1/diff/${diffDump1}/${diffDump2}`);
+      setDiffResult(res.data);
+    } catch (e) { addLog(`ERROR: Diff failed — ${e.message}`); }
+    finally { setDiffLoading(false); }
+  };
+
+  const loadAttackAndHidden = async (dumpId) => {
+    try {
+      const [atkRes, hidRes] = await Promise.all([
+        axios.get(`${API_URL}/api/v1/attack/${dumpId}`),
+        axios.get(`${API_URL}/api/v1/hidden/${dumpId}`),
+      ]);
+      setAttackMatrix(atkRes.data);
+      setHiddenProcs(hidRes.data);
+      if (hidRes.data.length > 0) addLog(`WARNING: ${hidRes.data.length} hidden process(es) detected!`);
+    } catch { /* non-critical */ }
+  };
+
+  const handlePdfDownload = async (dumpId) => {
+    setReportLoading(true);
+    try {
+      const res = await axios.get(`${API_URL}/api/v1/report/${dumpId}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      const a = document.createElement('a'); a.href = url;
+      a.download = `memhunt_${dumpId}.pdf`; a.click(); URL.revokeObjectURL(url);
+    } catch { addLog('ERROR: PDF generation failed'); }
+    finally { setReportLoading(false); }
+  };
+
+  const handleCsvDownload = async (dumpId) => {
+    try {
+      const res = await axios.get(`${API_URL}/api/v1/report/${dumpId}/csv`, { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv' }));
+      const a = document.createElement('a'); a.href = url;
+      a.download = `memhunt_${dumpId}_iocs.csv`; a.click(); URL.revokeObjectURL(url);
+    } catch { addLog('ERROR: CSV export failed'); }
+  };
+
+  const handleWebhookSave = async () => {
+    setWebhookSaving(true);
+    try {
+      const fd = new FormData();
+      fd.append('url', webhookUrl);
+      await axios.post(`${API_URL}/api/v1/settings/webhook`, fd);
+      addLog(`Webhook configured: ${webhookUrl || 'cleared'}`);
+    } catch { addLog('ERROR: Webhook save failed'); }
+    finally { setWebhookSaving(false); }
+  };
+
+  const loadAuditLog = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/api/v1/audit`);
+      setAuditLog(res.data);
+      setAuditOpen(true);
+    } catch { addLog('ERROR: Audit log unavailable'); }
   };
 
   const handleModelFetch = async () => {
@@ -907,6 +1145,20 @@ export default function App() {
             <div className="border-t border-[#30363d] pt-4">
               <label className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-2 block">System Controls</label>
               <button onClick={handleWipeGraph} className="w-full bg-red-900/30 text-red-500 hover:bg-red-900 border border-red-900/50 p-2 rounded text-[10px] uppercase tracking-widest font-bold transition-colors">Wipe Graph Database</button>
+            </div>
+            <div className="mt-4 border-t border-[#30363d] pt-4">
+              <p className="text-[9px] text-gray-500 uppercase tracking-widest mb-2 font-bold">Webhook (on MALICIOUS verdict)</p>
+              <input
+                type="text"
+                value={webhookUrl}
+                onChange={e => setWebhookUrl(e.target.value)}
+                placeholder="https://hooks.slack.com/..."
+                className="w-full bg-transparent border border-[#30363d] text-green-400 text-[10px] p-2 rounded font-mono focus:outline-none focus:border-green-500 placeholder:text-gray-700"
+              />
+              <button onClick={handleWebhookSave} disabled={webhookSaving}
+                className="w-full mt-2 bg-[#161b22] hover:bg-[#30363d] text-[10px] uppercase font-black py-2 rounded border border-[#30363d] transition-all text-white disabled:opacity-50">
+                {webhookSaving ? 'SAVING...' : 'SAVE WEBHOOK'}
+              </button>
             </div>
           </div>
         </div>
@@ -1160,6 +1412,12 @@ export default function App() {
             >
               <Archive size={14} /> Browse Case History
             </button>
+            <button onClick={loadAuditLog} className="w-full text-left p-2 text-[10px] text-gray-500 hover:text-white font-mono uppercase tracking-wider flex items-center gap-2 hover:bg-[#161b22] rounded transition-all">
+              <Clock size={12} /> Audit Trail
+            </button>
+            <button onClick={() => setDiffModal(true)} className="w-full text-left p-2 text-[10px] text-gray-500 hover:text-white font-mono uppercase tracking-wider flex items-center gap-2 hover:bg-[#161b22] rounded transition-all">
+              <Search size={12} /> Compare Dumps
+            </button>
 
             <button onClick={handleStixDownload} className="w-full mt-2 bg-[#000000] text-gray-500 border border-[#30363d] hover:bg-[#30363d] hover:text-white p-2 rounded flex items-center justify-center gap-2 transition-colors text-[10px] uppercase font-bold tracking-widest">
               DOWNLOAD IOC STIX/JSON
@@ -1178,6 +1436,7 @@ export default function App() {
               <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'graph' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('graph')}>Topology Graph</button>
               <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'timeline' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('timeline')}>Super-Timeline</button>
               <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'vad' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('vad')}>VAD Heatmap</button>
+              <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'attack' ? 'border-orange-500 text-orange-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('attack')}>ATT&CK Matrix</button>
             </div>
             <div className="flex items-center justify-center gap-4 flex-1 px-8 hidden xl:flex">
               <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
@@ -1187,7 +1446,16 @@ export default function App() {
                 Blast Radius Mode
                 <div
                   className={`w-8 h-4 rounded-full flex items-center p-1 cursor-pointer transition-colors ${graphMode === 'threats' ? 'bg-red-500 justify-end' : 'bg-[#30363d] justify-start'}`}
-                  onClick={() => setGraphMode(graphMode === 'all' ? 'threats' : 'all')}
+                  onClick={toggleGraphMode}
+                >
+                  <div className="w-3 h-3 bg-white rounded-full shadow-md"></div>
+                </div>
+              </div>
+              <div className="text-[10px] text-gray-500 uppercase flex items-center gap-2 font-bold tracking-widest">
+                Tree View
+                <div
+                  className={`w-8 h-4 rounded-full flex items-center p-1 cursor-pointer transition-colors ${showProcessTree ? 'bg-green-500 justify-end' : 'bg-[#30363d] justify-start'}`}
+                  onClick={() => setShowProcessTree(!showProcessTree)}
                 >
                   <div className="w-3 h-3 bg-white rounded-full shadow-md"></div>
                 </div>
@@ -1209,7 +1477,12 @@ export default function App() {
               )}
               {graphData.nodes.length > 0 && (
                 <span className="text-[10px] text-gray-600 font-mono hidden xl:block">
-                  {filteredGraphData.nodes.length}/{graphData.nodes.length} nodes
+                  {filteredGraphData.nodes.filter(n => !n._blastHidden).length}/{graphData.nodes.length} nodes
+                </span>
+              )}
+              {hiddenProcs.length > 0 && (
+                <span className="text-[10px] px-2 py-1 rounded border border-yellow-500/50 bg-yellow-900/20 text-yellow-400 font-bold animate-pulse">
+                  ⚠ {hiddenProcs.length} HIDDEN
                 </span>
               )}
               {verdict ? (
@@ -1224,9 +1497,52 @@ export default function App() {
 
           {/* Force Graph 2D Render */}
           <div className="flex-1 w-full h-full relative bg-black overflow-hidden" ref={graphContainerRef}>
-            {activeTab === 'graph' ? (
-              <>
-                {graphData.nodes.length === 0 && (
+            {activeTab === 'graph' && showProcessTree && (
+              <div className="flex-1 overflow-y-auto p-4 bg-black custom-scrollbar h-full">
+                <div className="font-mono text-[10px] space-y-0.5">
+                  {(() => {
+                    const nodes = filteredGraphData.nodes.filter(n => n.type === 'Process' && !n._blastHidden);
+                    const links = filteredGraphData.links.filter(l => l.label === 'spawned' && !l._blastHidden);
+                    const childMap = {};
+                    const hasParent = new Set();
+                    links.forEach(l => {
+                      const src = typeof l.source === 'object' ? l.source.id : l.source;
+                      const tgt = typeof l.target === 'object' ? l.target.id : l.target;
+                      if (!childMap[src]) childMap[src] = [];
+                      const tgtNode = nodes.find(n => n.id === tgt);
+                      if (tgtNode) { childMap[src].push(tgtNode); hasParent.add(tgt); }
+                    });
+                    const roots = nodes.filter(n => !hasParent.has(n.id));
+                    const renderNode = (node, depth = 0) => {
+                      const isMal = node.is_malicious || node.group === 3;
+                      const children = childMap[node.id] || [];
+                      return (
+                        <div key={node.id}>
+                          <div
+                            className={`flex items-center gap-2 py-0.5 px-2 rounded cursor-pointer hover:bg-[#161b22] ${selectedNode?.id === node.id ? 'bg-[#161b22] border border-green-500/30' : ''}`}
+                            style={{ paddingLeft: `${depth * 16 + 8}px` }}
+                            onClick={() => { setSelectedNode(node); updateHighlights(node); loadAnnotation(node.pid); loadEnrichment(node); }}
+                          >
+                            <span className="text-gray-600 select-none">{depth > 0 ? '└─' : '●'}</span>
+                            <span className={isMal ? 'text-red-400 font-bold' : 'text-gray-300'}>{node.name}</span>
+                            <span className="text-gray-600">({node.pid})</span>
+                            {isMal && <span className="text-[8px] text-red-400 bg-red-900/20 px-1 rounded">MALICIOUS</span>}
+                            {node.score > 0 && <span className="text-[8px] text-gray-500">{node.score?.toFixed(1)}%</span>}
+                          </div>
+                          {children.map(c => renderNode(c, depth + 1))}
+                        </div>
+                      );
+                    };
+                    return roots.map(r => renderNode(r));
+                  })()}
+                </div>
+              </div>
+            )}
+            {/* ForceGraph stays mounted always. opacity:0 (not visibility:hidden) keeps the canvas
+                composited by the browser so Chrome never pauses the rAF loop — visibility:hidden
+                causes Chrome to suspend canvas rendering, blanking it when re-shown. */}
+            <div style={{ opacity: activeTab === 'graph' && !showProcessTree ? 1 : 0, pointerEvents: activeTab === 'graph' && !showProcessTree ? 'auto' : 'none' }} className="absolute inset-0">
+              {graphData.nodes.length === 0 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
                     <div className="relative mb-6">
                       <Database size={56} className="text-blue-500/20 animate-pulse" />
@@ -1242,103 +1558,54 @@ export default function App() {
                   </div>
                 )}
                 <ForceGraph2D
+                  ref={graphRef}
                   graphData={filteredGraphData}
                   width={graphDimensions.width}
                   height={graphDimensions.height}
                   nodeRelSize={7}
-
-                  // Forensic Palette: Type & Hierarchy Aware
-                  nodeColor={n => {
-                    const isHighlighted = highlightNodes.has(n.id);
-                    if (highlightNodes.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.2)'; // More visible passive state
-
-                    if (n.score > 75) return '#ff4b4b'; // Priority 1: Threat Red
-                    if (n.score > 40) return '#f0ad4e'; // Priority 2: Warning Amber
-                    if (n.type === 'Network Socket') return '#bf7af0'; // Protocol Purple
-
-                    if (isHighlighted) return '#22c55e'; // Priority 3: Active Focus (Neon Green)
-
-                    // Priority 4: Hierarchy Role (Click-Exclusive Focus or Default View)
-                    switch (n.forensicRole) {
-                      case 'ROOT': return '#1dfd60';         // Neon Green (Ancestors)
-                      case 'INTERMEDIATE': return '#6366f1'; // Electric Indigo (Supervisors)
-                      case 'LEAF': return '#94a3b8';         // Muted Steel (Children)
-                      default: return '#d1d5db';             // Standalone / Non-Process
-                    }
-                  }}
-
-                  linkColor={l => {
-                    const isHighlighted = highlightLinks.has(l);
-                    if (highlightLinks.size > 0 && !isHighlighted) return 'rgba(100, 100, 100, 0.1)'; // Reduced dimmed alpha
-                    return isHighlighted ? 'rgba(34, 197, 94, 0.8)' : 'rgba(150, 150, 150, 0.25)'; // Higher contrast Green highlight / Muted passive
-                  }}
-
-                  linkWidth={l => highlightLinks.has(l) ? 3 : 1.2} // Reduced thicknesses
-                  linkDirectionalParticles={l => highlightLinks.has(l) ? 4 : 0}
+                  warmupTicks={0}
+                  nodeVisibility={fgNodeVisibility}
+                  linkVisibility={fgLinkVisibility}
+                  nodeColor={fgNodeColor}
+                  linkColor={fgLinkColor}
+                  linkWidth={fgLinkWidth}
+                  linkDirectionalParticles={fgLinkParticles}
                   linkDirectionalParticleWidth={1.5}
-
                   backgroundColor="#000000"
                   onNodeClick={handleNodeClick}
-                  onBackgroundClick={() => {
-                    setSelectedNode(null);
-                    updateHighlights(null);
-                  }}
+                  onBackgroundClick={fgOnBackgroundClick}
                   onNodeHover={handleNodeHover}
                   onNodeDrag={handleNodeHover}
-                  onNodeDragEnd={() => handleNodeHover(null)}
-
-                  nodeCanvasObject={(node, ctx, globalScale) => {
-                    const score = node.score || 0;
-                    const isThreat = score > 75;
-                    const isSelected = selectedNode?.id === node.id;
-                    const isHighlighted = highlightNodes.has(node.id);
-                    const isDimmed = (highlightNodes.size > 0 && !isHighlighted) || node._dimmed;
-
-                    const size = (isThreat ? 8 : 5) * (isSelected ? 1.5 : 1);
-                    const opacity = isDimmed ? 0.35 : 1;
-
-                    // Glow for threats or highlighted nodes
-                    if ((isThreat || isHighlighted) && !isDimmed) {
-                      ctx.beginPath();
-                      ctx.arc(node.x, node.y, size * 1.5, 0, 2 * Math.PI, false);
-                      ctx.fillStyle = isThreat ? 'rgba(255, 75, 75, 0.15)' : 'rgba(34, 197, 94, 0.1)';
-                      ctx.fill();
-                    }
-
-                    ctx.beginPath();
-                    ctx.arc(node.x, node.y, size, 0, 2 * Math.PI, false);
-                    ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${opacity})` : (isHighlighted ? `rgba(34, 197, 94, ${opacity})` : `rgba(156, 163, 175, ${opacity})`);
-                    ctx.fill();
-
-                    if (isSelected && !isDimmed) {
-                      ctx.strokeStyle = '#ffffff';
-                      ctx.lineWidth = 2 / globalScale;
-                      ctx.stroke();
-                    }
-
-                    // Labels - High Visibility (Always legible on black)
-                    if (!isDimmed || globalScale > 0.8) {
-                      const label = `${node.name}${isSelected ? ` [PID: ${node.pid || '?'}]` : ''}`;
-                      const fontSize = (isSelected ? 16 : 13) / globalScale;
-                      ctx.font = `${isSelected ? '900 ' : 'bold '}${fontSize}px Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
-                      ctx.textAlign = 'center';
-                      ctx.textBaseline = 'top';
-
-                      // Text shadow/glow for better legibility on black
-                      ctx.shadowColor = 'rgba(0,0,0,0.8)';
-                      ctx.shadowBlur = 4;
-
-                      const textOpacity = isDimmed ? 0.45 : 1;
-                      ctx.fillStyle = isThreat ? `rgba(255, 75, 75, ${textOpacity})` : (isHighlighted ? `rgba(255, 255, 255, 1)` : `rgba(220, 220, 220, ${textOpacity})`);
-                      ctx.fillText(label, node.x, node.y + size + (4 / globalScale));
-
-                      // Reset shadow for next draws
-                      ctx.shadowBlur = 0;
-                    }
-                  }}
+                  onNodeDragEnd={fgOnNodeDragEnd}
+                  onEngineStop={fgOnEngineStop}
+                  nodeCanvasObject={fgNodeCanvasObject}
                 />
-              </>
-            ) : activeTab === 'timeline' ? (
+            </div>
+            {activeTab === 'attack' && (
+              <div className="flex-1 overflow-y-auto p-4 custom-scrollbar h-full">
+                <div className="mb-3 flex items-center gap-3">
+                  <h2 className="text-xs font-bold text-orange-400 uppercase tracking-widest">MITRE ATT&CK Technique Coverage</h2>
+                  <span className="text-[10px] text-gray-500">{Object.keys(attackMatrix).length} techniques detected</span>
+                </div>
+                {Object.keys(attackMatrix).length === 0 ? (
+                  <div className="text-center text-gray-600 text-xs py-20">No CAPA hits recorded — run analysis with Injection &amp; Stealth enabled</div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {Object.entries(attackMatrix).sort((a,b) => b[1].count - a[1].count).map(([tid, data]) => (
+                      <div key={tid} className="bg-[#161b22] border border-orange-900/30 rounded p-3 hover:border-orange-500/50 transition-colors">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[10px] font-black text-orange-400 font-mono">{tid}</span>
+                          <span className={`text-[9px] px-2 py-0.5 rounded font-bold ${data.count > 3 ? 'bg-red-900/40 text-red-400' : data.count > 1 ? 'bg-orange-900/40 text-orange-400' : 'bg-yellow-900/40 text-yellow-400'}`}>{data.count}x</span>
+                        </div>
+                        <p className="text-[9px] text-gray-400 truncate">{data.technique}</p>
+                        <p className="text-[8px] text-gray-600 mt-1">PIDs: {data.pids.slice(0,5).join(', ')}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {activeTab === 'timeline' ? (
               <div className="w-full h-full bg-[#000000] overflow-y-auto p-8 relative z-10">
                 <h2 className="text-xl font-black text-white uppercase tracking-widest mb-8 border-b border-[#30363d] pb-4 flex items-center gap-2">
                   <Clock size={20} className="text-green-500" /> Forensic Super-Timeline
@@ -1536,6 +1803,77 @@ export default function App() {
               )}
             </div>
 
+            {selectedNode && selectedNode.type === 'Process' && (
+              <div className="bg-[#0D1117] p-3 rounded border border-blue-900/30">
+                <h3 className="text-[10px] text-blue-400 uppercase tracking-widest mb-2 border-b border-blue-900/30 pb-1 flex items-center gap-2">
+                  <Command size={10} /> Analyst Annotation
+                </h3>
+                <div className="flex gap-2 mb-2">
+                  {['NONE','FP','CONFIRMED','INVESTIGATING'].map(t => (
+                    <button key={t} onClick={() => setAnnotationTag(t)}
+                      className={`text-[8px] px-2 py-0.5 rounded border font-bold transition-colors ${annotationTag === t ? 'border-blue-500 text-blue-400 bg-blue-900/20' : 'border-[#30363d] text-gray-600 hover:text-gray-400'}`}>{t}</button>
+                  ))}
+                </div>
+                <textarea
+                  value={annotation}
+                  onChange={e => setAnnotation(e.target.value)}
+                  placeholder="Add analyst notes..."
+                  className="w-full h-16 bg-black border border-[#30363d] rounded p-2 text-[9px] text-blue-300 resize-none font-mono focus:outline-none focus:border-blue-500 placeholder:text-gray-700"
+                />
+                <button onClick={saveAnnotation} disabled={annotationSaving}
+                  className="w-full mt-1 bg-blue-900/20 hover:bg-blue-900/40 text-[9px] uppercase font-black py-1.5 rounded border border-blue-900/50 transition-all text-blue-400 disabled:opacity-50 flex items-center justify-center gap-1">
+                  {annotationSaving ? 'SAVING...' : 'SAVE ANNOTATION'}
+                </button>
+              </div>
+            )}
+
+            {selectedNode && selectedNode.type === 'Network Socket' && (
+              <div className="bg-[#0D1117] p-3 rounded border border-cyan-900/30">
+                <h3 className="text-[10px] text-cyan-400 uppercase tracking-widest mb-2 border-b border-cyan-900/30 pb-1 flex items-center gap-2">
+                  <Network size={10} /> Threat Intelligence
+                </h3>
+                {enrichLoading && <p className="text-[10px] text-gray-500 animate-pulse">Querying threat feeds...</p>}
+                {enrichData && (
+                  <div className="space-y-2 text-[9px] font-mono">
+                    {enrichData.geoip && (
+                      <div className="bg-black p-2 rounded border border-[#30363d]">
+                        <p className="text-cyan-400 mb-1">GEO</p>
+                        <p className="text-gray-400">{enrichData.geoip.city}, {enrichData.geoip.country}</p>
+                        <p className="text-gray-500">{enrichData.geoip.org}</p>
+                      </div>
+                    )}
+                    {enrichData.virustotal && (
+                      <div className={`p-2 rounded border ${enrichData.virustotal.malicious > 0 ? 'bg-red-900/10 border-red-900/50' : 'bg-black border-[#30363d]'}`}>
+                        <p className="text-cyan-400 mb-1">VIRUSTOTAL</p>
+                        <p className={enrichData.virustotal.malicious > 0 ? 'text-red-400 font-bold' : 'text-green-400'}>
+                          {enrichData.virustotal.malicious} malicious / {enrichData.virustotal.suspicious} suspicious
+                        </p>
+                        <p className="text-gray-500">{enrichData.virustotal.country} · AS{enrichData.virustotal.asn}</p>
+                      </div>
+                    )}
+                    {enrichData.abuseipdb && (
+                      <div className={`p-2 rounded border ${enrichData.abuseipdb.abuse_score > 50 ? 'bg-red-900/10 border-red-900/50' : 'bg-black border-[#30363d]'}`}>
+                        <p className="text-cyan-400 mb-1">ABUSEIPDB</p>
+                        <p className={enrichData.abuseipdb.abuse_score > 50 ? 'text-red-400 font-bold' : 'text-gray-400'}>
+                          Score: {enrichData.abuseipdb.abuse_score}% · {enrichData.abuseipdb.total_reports} reports
+                        </p>
+                        <p className="text-gray-500">{enrichData.abuseipdb.isp} {enrichData.abuseipdb.is_tor ? '· TOR EXIT' : ''}</p>
+                      </div>
+                    )}
+                    {!enrichData.configured && (
+                      <div className="bg-[#161b22] border border-yellow-900/30 rounded p-2 text-[8px]">
+                        <p className="text-yellow-400 font-bold mb-1">GeoIP active (no key needed)</p>
+                        <p className="text-gray-500">For VT + AbuseIPDB: add keys in docker-compose.yml:</p>
+                        <p className="text-gray-600 font-mono mt-1">VT_API_KEY=your_key</p>
+                        <p className="text-gray-600 font-mono">ABUSEIPDB_API_KEY=your_key</p>
+                        <p className="text-gray-600 mt-1">Then: docker compose build &amp;&amp; docker compose up -d</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Bash History (Linux only) */}
             {nodeMeta && nodeMeta.bash_history && nodeMeta.bash_history.length > 0 && (
               <div className="bg-[#0D1117] p-3 rounded border border-yellow-900/50">
@@ -1705,11 +2043,90 @@ export default function App() {
                       </div>
                       {c.classification && <div className="text-[9px] text-gray-500 mt-2 ml-2 truncate">{c.classification}</div>}
                       {c.detected_os && <div className="text-[9px] text-blue-600 ml-2">{c.detected_os.toUpperCase()}</div>}
-                      <div className="mt-4 ml-2 w-full bg-[#000000] border border-[#30363d] text-blue-500 text-center py-2 rounded text-[11px] font-bold tracking-widest uppercase group-hover:bg-blue-600 group-hover:text-white transition-colors">
-                        Restore Session Topology
+                      {c.file_size_bytes != null && (
+                        <div className="text-[9px] text-gray-600 ml-2">
+                          Case file: {c.file_size_bytes < 1024
+                            ? `${c.file_size_bytes} B`
+                            : c.file_size_bytes < 1048576
+                            ? `${(c.file_size_bytes / 1024).toFixed(1)} KB`
+                            : `${(c.file_size_bytes / 1048576).toFixed(2)} MB`}
+                        </div>
+                      )}
+                      <div className="mt-4 ml-2 flex gap-2 items-center">
+                        <div className="flex-1 bg-[#000000] border border-[#30363d] text-blue-500 text-center py-2 rounded text-[11px] font-bold tracking-widest uppercase group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                          Restore Session Topology
+                        </div>
+                        <button onClick={e => { e.stopPropagation(); handlePdfDownload(c.dump_id); }} className="text-[9px] px-2 py-1 border border-gray-600 text-gray-400 hover:text-white hover:border-white rounded transition-all font-bold">PDF</button>
+                        <button onClick={e => { e.stopPropagation(); handleCsvDownload(c.dump_id); }} className="text-[9px] px-2 py-1 border border-gray-600 text-gray-400 hover:text-white hover:border-white rounded transition-all font-bold">CSV</button>
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {auditOpen && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-8">
+          <div className="bg-[#0D1117] border border-[#30363d] rounded-lg w-full max-w-3xl max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between p-4 border-b border-[#30363d] bg-[#000000] shrink-0">
+              <h3 className="font-bold text-white flex items-center gap-2"><Clock size={16} className="text-green-500" /> Audit Trail</h3>
+              <button onClick={() => setAuditOpen(false)} className="text-gray-500 hover:text-white"><X size={16} /></button>
+            </div>
+            <div className="overflow-y-auto custom-scrollbar">
+              {auditLog.length === 0 ? (
+                <p className="text-gray-500 text-xs p-6 text-center">No audit events recorded yet.</p>
+              ) : auditLog.map((ev, i) => (
+                <div key={i} className="flex items-center gap-4 p-3 border-b border-[#30363d]/50 hover:bg-[#161b22] text-[10px] font-mono">
+                  <span className="text-gray-600 shrink-0">{ev.timestamp?.split('T')[1]?.substring(0,8)}</span>
+                  <span className="text-green-400 font-bold uppercase w-20 shrink-0">{ev.action}</span>
+                  <span className="text-white">{ev.user}</span>
+                  <span className="text-gray-500 truncate">{ev.resource}</span>
+                  <span className="text-gray-600 truncate">{ev.detail}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {diffModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[9999] flex items-center justify-center p-8">
+          <div className="bg-[#0D1117] border border-[#30363d] rounded-lg w-full max-w-4xl flex flex-col shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between p-4 border-b border-[#30363d] bg-[#000000] shrink-0">
+              <h3 className="font-bold text-white flex items-center gap-2"><Search size={16} className="text-blue-500" /> Compare Memory Dumps</h3>
+              <button onClick={() => { setDiffModal(false); setDiffResult(null); }} className="text-gray-500 hover:text-white"><X size={16} /></button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="flex gap-3">
+                <input value={diffDump1} onChange={e => setDiffDump1(e.target.value)} placeholder="Dump ID 1 (e.g. 1234_host.lime)" className="flex-1 bg-black border border-[#30363d] rounded p-2 text-[10px] text-green-400 font-mono focus:outline-none focus:border-blue-500 placeholder:text-gray-700" />
+                <input value={diffDump2} onChange={e => setDiffDump2(e.target.value)} placeholder="Dump ID 2 (e.g. 5678_host.lime)" className="flex-1 bg-black border border-[#30363d] rounded p-2 text-[10px] text-green-400 font-mono focus:outline-none focus:border-blue-500 placeholder:text-gray-700" />
+                <button onClick={handleDiff} disabled={diffLoading || !diffDump1 || !diffDump2} className="bg-blue-900/20 hover:bg-blue-900/40 border border-blue-900/50 text-blue-400 text-[10px] font-black uppercase px-4 rounded transition-all disabled:opacity-50">
+                  {diffLoading ? 'COMPARING...' : 'DIFF'}
+                </button>
+              </div>
+              {diffResult && (
+                <div className="grid grid-cols-3 gap-3 max-h-96 overflow-y-auto custom-scrollbar">
+                  <div className="bg-black rounded border border-red-900/30 p-3">
+                    <p className="text-[9px] text-red-400 font-bold uppercase mb-2">Only in Dump 1 ({diffResult.only_in_dump1?.length})</p>
+                    {(diffResult.only_in_dump1 || []).map((p,i) => (
+                      <p key={i} className="text-[9px] font-mono text-gray-400">{p.name} <span className="text-gray-600">({p.pid})</span></p>
+                    ))}
+                  </div>
+                  <div className="bg-black rounded border border-green-900/30 p-3">
+                    <p className="text-[9px] text-green-400 font-bold uppercase mb-2">Only in Dump 2 ({diffResult.only_in_dump2?.length})</p>
+                    {(diffResult.only_in_dump2 || []).map((p,i) => (
+                      <p key={i} className="text-[9px] font-mono text-gray-400">{p.name} <span className="text-gray-600">({p.pid})</span></p>
+                    ))}
+                  </div>
+                  <div className="bg-black rounded border border-yellow-900/30 p-3">
+                    <p className="text-[9px] text-yellow-400 font-bold uppercase mb-2">Score Changes ({diffResult.score_changes?.length})</p>
+                    {(diffResult.score_changes || []).map((p,i) => (
+                      <p key={i} className="text-[9px] font-mono text-gray-400">{p.name}: <span className="text-gray-500">{p.score_before?.toFixed(1)}%</span> → <span className={p.score_after > p.score_before ? 'text-red-400' : 'text-green-400'}>{p.score_after?.toFixed(1)}%</span></p>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
