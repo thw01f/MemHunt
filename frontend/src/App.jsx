@@ -610,6 +610,7 @@ export default function App() {
   const [showProcessTree, setShowProcessTree] = useState(false);
   const [treeScale, setTreeScale] = useState(1);
   const [floatingPanelPos, setFloatingPanelPos] = useState({ x: null, y: null });
+  const [hudCollapsed, setHudCollapsed] = useState(false);
   const floatingPanelRef = useRef(null);
   const floatingDragRef = useRef({ dragging: false, startX: 0, startY: 0, panelX: 0, panelY: 0 });
 
@@ -1376,7 +1377,7 @@ export default function App() {
       {/* Main app block */}
       <div className="flex flex-1 overflow-hidden relative">
         {/* EXTRACTOR MATRIX SIDEBAR */}
-        <div className="w-[260px] border-r border-[#30363d] bg-[#0D1117] flex flex-col shrink-0">
+        <div className="w-[285px] border-r border-[#30363d] bg-[#0D1117] flex flex-col shrink-0">
           <div className="p-4 border-b border-[#30363d]">
             <h2 className="text-sm font-bold text-gray-200 flex items-center gap-2 uppercase tracking-widest">
               <Activity size={16} className="text-blue-500" /> Extractor Matrix
@@ -1456,7 +1457,7 @@ export default function App() {
                   <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginTriage ? 'translate-x-[1.375rem]' : 'translate-x-0'}`}></div>
                 </div>
               </div>
-              <p className="text-[10px] text-gray-500">pslist, pstree, psscan</p>
+              <p className="text-[11px] text-gray-500">pslist, pstree, psscan</p>
             </div>
 
             {/* Group 2 */}
@@ -1470,7 +1471,7 @@ export default function App() {
                   <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginNetwork ? 'translate-x-[1.375rem]' : 'translate-x-0'}`}></div>
                 </div>
               </div>
-              <p className="text-[10px] text-gray-500">netscan, sockscan</p>
+              <p className="text-[11px] text-gray-500">netscan, sockscan</p>
             </div>
 
             {/* Group 3 */}
@@ -1484,7 +1485,7 @@ export default function App() {
                   <div className={`bg-white w-3.5 h-3.5 rounded-full shadow-md transform transition-transform duration-300 ease-out ${pluginStealth ? 'translate-x-[1.375rem]' : 'translate-x-0'}`}></div>
                 </div>
               </div>
-              <p className="text-[10px] text-gray-500">malfind, hollowfind, ldrmodules</p>
+              <p className="text-[11px] text-gray-500">malfind, hollowfind, ldrmodules</p>
             </div>
 
             <div className="mb-4 bg-[#0D1117]/50 p-2 rounded-xl border border-white/5 backdrop-blur-sm shadow-inner group-focus-within:border-green-500/50 transition-all">
@@ -1526,30 +1527,30 @@ export default function App() {
 
         {/* CENTER CANVAS: War Room */}
         <div className="flex-1 flex flex-col relative overflow-hidden min-w-[500px]">
-          <div className="h-14 border-b border-[#30363d] bg-[#161B22] flex items-center px-4 justify-between z-10 shrink-0">
-            <div className="flex gap-4">
-              <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'graph' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('graph')}>Topology Graph</button>
-              <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'timeline' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('timeline')}>Super-Timeline</button>
-              <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'vad' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('vad')}>VAD Heatmap</button>
-              <button className={`text-xs font-bold uppercase tracking-wider px-3 py-1 border border-transparent rounded ${activeTab === 'attack' ? 'border-orange-500 text-orange-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('attack')}>ATT&CK Matrix</button>
+          <div className="h-16 border-b border-[#30363d] bg-[#161B22] flex items-center px-4 justify-between z-10 shrink-0">
+            <div className="flex gap-2">
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'graph' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('graph')}>Topology Graph</button>
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'timeline' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('timeline')}>Super-Timeline</button>
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'vad' ? 'border-green-500 text-green-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('vad')}>VAD Heatmap</button>
+              <button className={`text-[11px] font-bold uppercase tracking-wider px-4 py-1.5 border border-transparent rounded ${activeTab === 'attack' ? 'border-orange-500 text-orange-500 bg-[#000000]' : 'text-gray-500 hover:text-gray-300'}`} onClick={() => setActiveTab('attack')}>ATT&CK Matrix</button>
             </div>
             <div className="flex-1" />
             <div className="flex items-center gap-3">
               {activeTab === 'graph' && graphData.nodes.length > 0 && (
-                <div className="flex items-center gap-1 bg-[#0D1117] border border-[#30363d] rounded px-2 py-1">
-                  <Search size={10} className="text-gray-500" />
+                <div className="flex items-center gap-1.5 bg-[#0D1117] border border-[#30363d] rounded px-3 py-1.5">
+                  <Search size={12} className="text-gray-500" />
                   <input
                     type="text"
                     value={graphSearch}
                     onChange={e => setGraphSearch(e.target.value)}
                     placeholder="filter nodes..."
-                    className="bg-transparent text-[10px] text-green-400 outline-none w-28 placeholder:text-gray-600 font-mono"
+                    className="bg-transparent text-[11px] text-green-400 outline-none w-32 placeholder:text-gray-600 font-mono"
                   />
-                  {graphSearch && <button onClick={() => setGraphSearch('')} className="text-gray-600 hover:text-gray-400"><X size={10} /></button>}
+                  {graphSearch && <button onClick={() => setGraphSearch('')} className="text-gray-600 hover:text-gray-400"><X size={11} /></button>}
                 </div>
               )}
               {hiddenProcs.length > 0 && (
-                <span className="text-[10px] px-2 py-1 rounded border border-yellow-500/50 bg-yellow-900/20 text-yellow-400 font-bold animate-pulse">
+                <span className="text-[11px] px-3 py-1.5 rounded border border-yellow-500/50 bg-yellow-900/20 text-yellow-400 font-bold animate-pulse">
                   ⚠ {hiddenProcs.length} HIDDEN
                 </span>
               )}
@@ -1635,81 +1636,120 @@ export default function App() {
                   position: 'absolute',
                   ...(floatingPanelPos.x !== null
                     ? { left: floatingPanelPos.x, top: floatingPanelPos.y }
-                    : { right: 16, bottom: 80 }),
+                    : { right: 20, bottom: 90 }),
                   zIndex: 50,
-                  width: 210,
+                  width: 268,
                   userSelect: 'none',
                   touchAction: 'none',
                 }}
-                className="bg-[#0D1117]/95 backdrop-blur-sm border border-[#30363d] rounded-lg shadow-2xl overflow-hidden"
+                className="bg-[#0a0c10]/96 backdrop-blur-md border border-[#30363d] rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.6)] overflow-hidden"
                 onPointerMove={handlePanelPointerMove}
                 onPointerUp={handlePanelPointerUp}
               >
-                {/* Drag handle */}
+                {/* ── Drag handle / header ── */}
                 <div
-                  className="flex items-center gap-2 px-3 py-2 bg-[#161b22] border-b border-[#30363d] cursor-grab active:cursor-grabbing select-none"
+                  className="flex items-center justify-between px-4 py-2.5 bg-[#161b22] border-b border-[#30363d] cursor-grab active:cursor-grabbing select-none"
                   onPointerDown={handlePanelPointerDown}
                 >
-                  <div className="grid grid-cols-3 gap-0.5 opacity-50">
-                    {[...Array(6)].map((_, i) => <div key={i} className="w-1 h-1 bg-gray-500 rounded-full" />)}
+                  <div className="flex items-center gap-2.5">
+                    <div className="grid grid-cols-3 gap-[3px]">
+                      {[...Array(9)].map((_, i) => <div key={i} className="w-[3px] h-[3px] bg-gray-500 rounded-full opacity-60" />)}
+                    </div>
+                    <span className="text-[10px] font-black uppercase tracking-[0.18em] text-gray-400">Graph Controls</span>
                   </div>
-                  <span className="text-[9px] font-black uppercase tracking-[0.15em] text-gray-500">Graph Controls</span>
+                  <button
+                    onClick={e => { e.stopPropagation(); setHudCollapsed(c => !c); }}
+                    className="w-5 h-5 flex items-center justify-center rounded bg-[#0D1117] border border-[#30363d] text-gray-500 hover:text-white hover:border-gray-400 transition-colors text-xs font-bold"
+                  >{hudCollapsed ? '▲' : '▼'}</button>
                 </div>
-                {/* Controls body */}
-                <div className="px-3 py-2.5 space-y-2.5 font-mono">
-                  {/* Physics Ticks */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[9px] text-gray-500 uppercase tracking-wider shrink-0">Ticks</span>
-                    <input type="range" className="flex-1 accent-green-500 h-1" min="1" max="100" value={physicsTicks} onChange={e => setPhysicsTicks(parseInt(e.target.value))} />
-                    <span className="text-[9px] text-gray-600 w-5 text-right">{physicsTicks}</span>
-                  </div>
-                  {/* Blast Radius Mode */}
-                  <div className="flex items-center justify-between">
-                    <span className="text-[9px] text-gray-500 uppercase tracking-wider">Blast Radius</span>
-                    <div
-                      className={`w-8 h-4 rounded-full flex items-center p-0.5 cursor-pointer transition-colors shrink-0 ${graphMode === 'threats' ? 'bg-red-500 justify-end' : 'bg-[#30363d] justify-start'}`}
-                      onClick={toggleGraphMode}
-                    >
-                      <div className="w-3 h-3 bg-white rounded-full shadow-md" />
+
+                {!hudCollapsed && (
+                  <>
+                    {/* ── Status strip ── */}
+                    <div className="flex items-center justify-between gap-2 px-4 py-2 bg-[#0D1117]/70 border-b border-[#30363d]/60">
+                      <span className="text-[10px] font-mono text-gray-400">
+                        <span className="text-blue-400 font-bold">{filteredGraphData.nodes.filter(n => !blastHiddenRef.current.nodeIds.has(n.id)).length}</span>
+                        <span className="text-gray-600">/{graphData.nodes.length} nodes</span>
+                      </span>
+                      {verdict ? (
+                        <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded ${verdict.risk_score > 80 ? 'text-red-400 bg-red-900/30 border border-red-900/50' : verdict.risk_score > 40 ? 'text-yellow-400 bg-yellow-900/30 border border-yellow-900/50' : 'text-green-400 bg-green-900/30 border border-green-900/50'}`}>
+                          Lucy {verdict.risk_score}%
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-gray-600 uppercase tracking-wider">Lucy Standby</span>
+                      )}
                     </div>
-                  </div>
-                  {/* Tree View */}
-                  <div className="flex items-center justify-between">
-                    <span className="text-[9px] text-gray-500 uppercase tracking-wider">Tree View</span>
-                    <div
-                      className={`w-8 h-4 rounded-full flex items-center p-0.5 cursor-pointer transition-colors shrink-0 ${showProcessTree ? 'bg-green-500 justify-end' : 'bg-[#30363d] justify-start'}`}
-                      onClick={() => setShowProcessTree(p => !p)}
-                    >
-                      <div className="w-3 h-3 bg-white rounded-full shadow-md" />
-                    </div>
-                  </div>
-                  {/* Tree zoom — visible only when tree is on */}
-                  {showProcessTree && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-[9px] text-gray-500 uppercase tracking-wider">Zoom</span>
-                      <div className="flex items-center gap-1">
-                        <button onClick={() => setTreeScale(s => Math.max(s - 0.15, 0.4))} className="w-4 h-4 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 text-xs font-bold transition-colors">−</button>
-                        <span className="text-[9px] text-green-400 w-8 text-center">{Math.round(treeScale * 100)}%</span>
-                        <button onClick={() => setTreeScale(s => Math.min(s + 0.15, 2.5))} className="w-4 h-4 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 text-xs font-bold transition-colors">+</button>
-                        <button onClick={() => setTreeScale(1)} className="text-[8px] px-1 h-4 bg-[#0D1117] border border-[#30363d] rounded text-gray-600 hover:text-white transition-colors font-bold">↺</button>
+
+                    {/* ── Graph Mode selector ── */}
+                    <div className="px-4 pt-3 pb-2">
+                      <p className="text-[9px] text-gray-600 uppercase tracking-[0.15em] font-bold mb-2">Graph Mode</p>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => { if (graphMode !== 'all') toggleGraphMode(); }}
+                          className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wider border transition-all ${graphMode === 'all' ? 'bg-blue-600/20 border-blue-500/60 text-blue-400' : 'bg-[#0D1117] border-[#30363d] text-gray-500 hover:text-gray-300 hover:border-gray-500'}`}
+                        >All Nodes</button>
+                        <button
+                          onClick={() => { if (graphMode === 'all') toggleGraphMode(); }}
+                          className={`flex-1 py-1.5 rounded text-[10px] font-bold uppercase tracking-wider border transition-all ${graphMode !== 'all' ? 'bg-red-600/20 border-red-500/60 text-red-400' : 'bg-[#0D1117] border-[#30363d] text-gray-500 hover:text-gray-300 hover:border-gray-500'}`}
+                        >Threats Only</button>
                       </div>
                     </div>
-                  )}
-                  {/* Divider */}
-                  <div className="border-t border-[#30363d]" />
-                  {/* Node count */}
-                  <div className="text-[9px] text-gray-600 font-mono">
-                    {filteredGraphData.nodes.filter(n => !blastHiddenRef.current.nodeIds.has(n.id)).length}/{graphData.nodes.length} nodes
-                  </div>
-                  {/* Lucy AI verdict */}
-                  {verdict ? (
-                    <div className={`text-[9px] font-bold uppercase tracking-wider ${verdict.risk_score > 80 ? 'text-red-400' : verdict.risk_score > 40 ? 'text-yellow-400' : 'text-green-400'}`}>
-                      Lucy AI: {verdict.risk_score}% Threat
+
+                    <div className="border-t border-[#30363d]/60 mx-4" />
+
+                    {/* ── Controls ── */}
+                    <div className="px-4 py-3 space-y-3 font-mono">
+
+                      {/* Physics Ticks */}
+                      <div className="flex items-center gap-3">
+                        <span className="text-[10px] text-gray-500 uppercase tracking-wider shrink-0 w-16">Ticks</span>
+                        <input type="range" className="flex-1 accent-green-500" style={{ height: 4 }} min="1" max="100" value={physicsTicks} onChange={e => setPhysicsTicks(parseInt(e.target.value))} />
+                        <span className="text-[10px] text-green-400 font-bold w-6 text-right">{physicsTicks}</span>
+                      </div>
+
+                      {/* Blast Radius */}
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-[10px] text-gray-400 uppercase tracking-wider">Blast Radius</p>
+                          <p className="text-[9px] text-gray-600 mt-0.5">Focus on selected node</p>
+                        </div>
+                        <div
+                          className={`w-10 h-5 rounded-full flex items-center p-0.5 cursor-pointer transition-all shrink-0 ${graphMode === 'threats' ? 'bg-red-500 justify-end shadow-[0_0_8px_rgba(239,68,68,0.4)]' : 'bg-[#30363d] justify-start'}`}
+                          onClick={toggleGraphMode}
+                        >
+                          <div className="w-4 h-4 bg-white rounded-full shadow-md" />
+                        </div>
+                      </div>
+
+                      {/* Tree View */}
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-[10px] text-gray-400 uppercase tracking-wider">Tree View</p>
+                          <p className="text-[9px] text-gray-600 mt-0.5">Indented spawn chain</p>
+                        </div>
+                        <div
+                          className={`w-10 h-5 rounded-full flex items-center p-0.5 cursor-pointer transition-all shrink-0 ${showProcessTree ? 'bg-green-500 justify-end shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'bg-[#30363d] justify-start'}`}
+                          onClick={() => setShowProcessTree(p => !p)}
+                        >
+                          <div className="w-4 h-4 bg-white rounded-full shadow-md" />
+                        </div>
+                      </div>
+
+                      {/* Tree Zoom — only when tree is on */}
+                      {showProcessTree && (
+                        <div className="flex items-center justify-between pl-1 border-l-2 border-green-500/30">
+                          <span className="text-[10px] text-gray-500 uppercase tracking-wider">Tree Zoom</span>
+                          <div className="flex items-center gap-1.5">
+                            <button onClick={() => setTreeScale(s => Math.max(s - 0.15, 0.4))} className="w-6 h-6 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 font-bold transition-colors">−</button>
+                            <span className="text-[10px] text-green-400 font-bold w-10 text-center">{Math.round(treeScale * 100)}%</span>
+                            <button onClick={() => setTreeScale(s => Math.min(s + 0.15, 2.5))} className="w-6 h-6 flex items-center justify-center bg-[#0D1117] border border-[#30363d] rounded text-gray-400 hover:text-green-400 font-bold transition-colors">+</button>
+                            <button onClick={() => setTreeScale(1)} className="text-[9px] px-1.5 h-6 bg-[#0D1117] border border-[#30363d] rounded text-gray-600 hover:text-white transition-colors font-bold">↺</button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  ) : (
-                    <div className="text-[9px] text-gray-600 uppercase tracking-wider">Lucy AI Standby</div>
-                  )}
-                </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -1866,7 +1906,7 @@ export default function App() {
         </div>
 
         {/* RIGHT SIDEBAR: Dissection Lab */}
-        <div className="w-[300px] border-l border-[#30363d] bg-[#161B22] flex flex-col z-10 shrink-0">
+        <div className="w-[320px] border-l border-[#30363d] bg-[#161B22] flex flex-col z-10 shrink-0">
           <div className="p-4 border-b border-[#30363d] flex items-center gap-2">
             <Database size={18} className="text-purple-400" />
             <h2 className="text-sm font-bold">Malware Dissection</h2>
