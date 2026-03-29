@@ -414,7 +414,7 @@ export default function App() {
     finally { setEnrichLoading(false); }
   };
 
-  const handleNodeClick = async (node) => {
+  const handleNodeClick = useCallback(async (node) => {
     if (!node) return;
     setSelectedNode(node);
     updateHighlights(node);
@@ -442,7 +442,8 @@ export default function App() {
         addLog("Warning: Could not enrich node with Neo4j backend data.");
       }
     }
-  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateHighlights]);
   const handleWorkspaceSave = async () => {
     if (workspaceDraft === workspaceDir) { setIsMenuOpen(false); return; }
     
@@ -1537,9 +1538,10 @@ export default function App() {
                 </div>
               </div>
             )}
-            {/* ForceGraph stays mounted to preserve simulation positions — hidden via CSS when tree view or other tab active.
-                Use visibility:hidden not display:none to avoid 0-dimension resize events and canvas context loss. */}
-            <div style={{ visibility: activeTab === 'graph' && !showProcessTree ? 'visible' : 'hidden', pointerEvents: activeTab === 'graph' && !showProcessTree ? 'auto' : 'none' }} className="absolute inset-0">
+            {/* ForceGraph stays mounted always. opacity:0 (not visibility:hidden) keeps the canvas
+                composited by the browser so Chrome never pauses the rAF loop — visibility:hidden
+                causes Chrome to suspend canvas rendering, blanking it when re-shown. */}
+            <div style={{ opacity: activeTab === 'graph' && !showProcessTree ? 1 : 0, pointerEvents: activeTab === 'graph' && !showProcessTree ? 'auto' : 'none' }} className="absolute inset-0">
               {graphData.nodes.length === 0 && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center z-10 pointer-events-none">
                     <div className="relative mb-6">
@@ -2041,6 +2043,15 @@ export default function App() {
                       </div>
                       {c.classification && <div className="text-[9px] text-gray-500 mt-2 ml-2 truncate">{c.classification}</div>}
                       {c.detected_os && <div className="text-[9px] text-blue-600 ml-2">{c.detected_os.toUpperCase()}</div>}
+                      {c.file_size_bytes != null && (
+                        <div className="text-[9px] text-gray-600 ml-2">
+                          Case file: {c.file_size_bytes < 1024
+                            ? `${c.file_size_bytes} B`
+                            : c.file_size_bytes < 1048576
+                            ? `${(c.file_size_bytes / 1024).toFixed(1)} KB`
+                            : `${(c.file_size_bytes / 1048576).toFixed(2)} MB`}
+                        </div>
+                      )}
                       <div className="mt-4 ml-2 flex gap-2 items-center">
                         <div className="flex-1 bg-[#000000] border border-[#30363d] text-blue-500 text-center py-2 rounded text-[11px] font-bold tracking-widest uppercase group-hover:bg-blue-600 group-hover:text-white transition-colors">
                           Restore Session Topology
