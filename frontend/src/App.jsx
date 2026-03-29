@@ -610,9 +610,11 @@ export default function App() {
   const [showProcessTree, setShowProcessTree] = useState(false);
   const [treeScale, setTreeScale] = useState(1);
   const [floatingPanelPos, setFloatingPanelPos] = useState({ x: null, y: null });
+  const [floatingPanelSize, setFloatingPanelSize] = useState({ width: 268, height: null });
   const [hudCollapsed, setHudCollapsed] = useState(false);
   const floatingPanelRef = useRef(null);
   const floatingDragRef = useRef({ dragging: false, startX: 0, startY: 0, panelX: 0, panelY: 0 });
+  const floatingResizeRef = useRef({ resizing: false, startX: 0, startY: 0, startW: 268, startH: 0 });
 
   const handlePanelPointerDown = (e) => {
     e.preventDefault();
@@ -644,6 +646,28 @@ export default function App() {
     setFloatingPanelPos({ x: nx, y: ny });
   };
   const handlePanelPointerUp = () => { floatingDragRef.current.dragging = false; };
+  const handleResizePointerDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const panel = floatingPanelRef.current;
+    if (!panel) return;
+    floatingResizeRef.current = {
+      resizing: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      startW: panel.offsetWidth,
+      startH: panel.offsetHeight,
+    };
+    panel.setPointerCapture(e.pointerId);
+  };
+  const handleResizePointerMove = (e) => {
+    if (!floatingResizeRef.current.resizing) return;
+    const r = floatingResizeRef.current;
+    const newW = Math.max(220, r.startW + (e.clientX - r.startX));
+    const newH = r.startH + (e.clientY - r.startY);
+    setFloatingPanelSize({ width: newW, height: newH > 80 ? newH : null });
+  };
+  const handleResizePointerUp = () => { floatingResizeRef.current.resizing = false; };
   const [reportLoading, setReportLoading] = useState(false);
 
   // WebSocket for Real-time Forensic Logs
@@ -1154,7 +1178,7 @@ export default function App() {
             </div>
             <div className="flex flex-col">
               <span className="text-lg font-black text-white tracking-[0.2em] uppercase leading-tight">MemHunt</span>
-              <span className="text-[9px] text-red-500 font-bold uppercase tracking-[0.3em] opacity-90">Advanced Malware Analyzer</span>
+              <span className="text-[9px] text-red-500 font-bold uppercase tracking-[0.3em] opacity-90">Advanced Memory Analyzer</span>
             </div>
           </div>
         </div>
@@ -1638,13 +1662,14 @@ export default function App() {
                     ? { left: floatingPanelPos.x, top: floatingPanelPos.y }
                     : { right: 20, bottom: 90 }),
                   zIndex: 50,
-                  width: 268,
+                  width: floatingPanelSize.width,
+                  ...(floatingPanelSize.height ? { height: floatingPanelSize.height, overflowY: 'auto' } : {}),
                   userSelect: 'none',
                   touchAction: 'none',
                 }}
                 className="bg-[#0a0c10]/96 backdrop-blur-md border border-[#30363d] rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.6)] overflow-hidden"
-                onPointerMove={handlePanelPointerMove}
-                onPointerUp={handlePanelPointerUp}
+                onPointerMove={(e) => { handlePanelPointerMove(e); handleResizePointerMove(e); }}
+                onPointerUp={(e) => { handlePanelPointerUp(e); handleResizePointerUp(e); }}
               >
                 {/* ── Drag handle / header ── */}
                 <div
@@ -1661,6 +1686,17 @@ export default function App() {
                     onClick={e => { e.stopPropagation(); setHudCollapsed(c => !c); }}
                     className="w-5 h-5 flex items-center justify-center rounded bg-[#0D1117] border border-[#30363d] text-gray-500 hover:text-white hover:border-gray-400 transition-colors text-xs font-bold"
                   >{hudCollapsed ? '▲' : '▼'}</button>
+                </div>
+
+                {/* ── Resize grip ── */}
+                <div
+                  onPointerDown={handleResizePointerDown}
+                  style={{ position: 'absolute', bottom: 0, right: 0, width: 18, height: 18, cursor: 'nwse-resize', zIndex: 10 }}
+                  className="flex items-end justify-end p-1"
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                    <path d="M9 1L1 9M9 5L5 9M9 9" stroke="#555" strokeWidth="1.5" strokeLinecap="round"/>
+                  </svg>
                 </div>
 
                 {!hudCollapsed && (
